@@ -63,7 +63,7 @@ class MainActivity : ComponentActivity() {
         }
         val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString() ?: return
         imports.open(text = text)
-        if (text.isNotBlank()) imports.fromText()
+        if (text.isNotBlank() && playlistLink(text) == null) imports.fromText()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

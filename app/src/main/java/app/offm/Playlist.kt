@@ -116,6 +116,13 @@ private fun csvRow(line: String, delimiter: Char): List<String> {
     return fields + field.toString().trim()
 }
 
+private val yandexList = Regex(
+    """(?i)https?://music\.yandex\.(?:ru|com|by|kz|uz)/(?:playlists/[\w.-]+|users/[^/\s]+/playlists/\d+|iframe/playlist/[^/\s]+/\d+)"""
+)
+
+// Only the public playlist path can be copied. Drop query parameters and sharing tokens.
+fun playlistLink(text: String): String? = yandexList.find(text)?.value
+
 fun parsePlaylist(text: String): ParsedList {
     require(text.length <= 4_000_000 && '\u0000' !in text && '\uFFFD' !in text) {
         "Нужен текст в UTF-8 размером до 4 МБ"
@@ -127,8 +134,8 @@ fun parsePlaylist(text: String): ParsedList {
     require(!first.startsWith("http", true) && !first.contains("music.yandex.")) {
         "Ссылка Яндекс Музыки не содержит списка треков. Выберите экспорт CSV или вставьте список."
     }
-    val titles = setOf("title", "track", "track name", "track title", "название", "трек", "название трека")
-    val artists = setOf("artist", "artists", "artist name", "artist(s)", "исполнитель", "исполнители", "артист")
+    val titles = setOf("title", "track", "track name", "track title", "song name", "название", "трек", "название трека")
+    val artists = setOf("artist", "artists", "artist name", "artist name(s)", "artist(s)", "исполнитель", "исполнители", "артист")
     val delimiter = if (parseLine(first) != null && '\t' !in first && ',' !in first && ';' !in first) null else listOf(',', ';', '\t').firstOrNull { d ->
         val header = csvRow(first, d).map(::normalized)
         header.any { it in titles } && header.any { it in artists }

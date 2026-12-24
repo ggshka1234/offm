@@ -118,6 +118,7 @@ private fun PlaylistDialog(imports: PlaylistImport, form: Draft, lists: List<Mat
     val context = LocalContext.current
     val picker = rememberLauncherForActivityResult(OpenDocument()) { it?.let(imports::fromFile) }
     val preview = form.preview
+    val link = remember(form.text) { playlistLink(form.text) }
     val busy = imports.busy
     val exists = lists.any { it.playlist.id == normalized(form.name) }
     val replacing = form.target != null || exists
@@ -131,21 +132,38 @@ private fun PlaylistDialog(imports: PlaylistImport, form: Draft, lists: List<Mat
                     enabled = !busy && form.target == null)
                 if (preview == null) {
                     Text("Яндекс Музыка", fontWeight = FontWeight.Bold)
-                    Text("В Soundiiz выберите свой плейлист Яндекс Музыки и экспортируйте CSV с колонками title и artist. Экспорт платный.",
-                        style = MaterialTheme.typography.bodySmall)
-                    TextButton(onClick = {
-                        val page = Uri.parse("https://soundiiz.com/ru/yandex-music/export-playlist")
-                        try {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, page))
-                        } catch (_: android.content.ActivityNotFoundException) {
-                            imports.edit(form.copy(error = "Браузер недоступен"))
-                        }
-                    }) { Text("Как экспортировать плейлист") }
+                    if (link == null) {
+                        Text("Поделитесь открытым плейлистом из Яндекс Музыки с Offm или вставьте его ссылку ниже.",
+                            style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        Text("Бесплатный перенос через YMusicExport", fontWeight = FontWeight.SemiBold)
+                        Text("Вставьте ссылку на свой открытый плейлист на стороннем сайте и нажмите «Получить список». Скопируйте результат и вернитесь в Offm.",
+                            style = MaterialTheme.typography.bodySmall)
+                        val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+                        FilledTonalButton(onClick = {
+                            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Плейлист", link))
+                            val page = Uri.parse("https://ymusicexport.com/ru")
+                            try {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, page))
+                            } catch (_: android.content.ActivityNotFoundException) {
+                                imports.edit(form.copy(error = "Ссылка скопирована. Откройте ymusicexport.com в браузере."))
+                            }
+                        }) { Text("Скопировать ссылку и открыть сайт") }
+                        TextButton(onClick = {
+                            val value = clipboard.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
+                            if (value.isBlank() || playlistLink(value) != null) {
+                                imports.edit(form.copy(error = "Скопируйте готовый список треков или выберите TXT."))
+                            } else {
+                                imports.edit(form.copy(text = value, error = null))
+                                imports.fromText()
+                            }
+                        }, enabled = !busy) { Text("Вставить готовый список") }
+                    }
                     FilledTonalButton(onClick = { picker.launch(arrayOf("*/*")) }, enabled = !busy) {
                         Text("Выбрать CSV или TXT")
                     }
                     OutlinedTextField(form.text, { imports.edit(form.copy(text = it, error = null)) },
-                        label = { Text("Вставить список") }, enabled = !busy,
+                        label = { Text("Ссылка или список треков") }, enabled = !busy,
                         placeholder = { Text("Исполнитель — Название") }, minLines = 2, maxLines = 5)
                     Text("TXT в UTF-8: исполнитель — название, по одному треку на строку.",
                         style = MaterialTheme.typography.bodySmall)
@@ -165,7 +183,7 @@ private fun PlaylistDialog(imports: PlaylistImport, form: Draft, lists: List<Mat
         confirmButton = {
             if (preview != null) TextButton(onClick = imports::save, enabled = !busy && form.name.isNotBlank()) {
                 Text(if (replacing) "Обновить" else "Сохранить")
-            } else TextButton(onClick = imports::fromText, enabled = !busy && form.text.isNotBlank()) {
+            } else TextButton(onClick = imports::fromText, enabled = !busy && link == null && form.text.isNotBlank()) {
                 Text("Проверить")
             }
         },

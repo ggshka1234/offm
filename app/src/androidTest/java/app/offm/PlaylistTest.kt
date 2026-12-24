@@ -14,6 +14,14 @@ class PlaylistTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
 
     @Test
+    fun acceptsYandexShareTextWithoutTrackingParameters() {
+        val link = "https://music.yandex.ru/playlists/abc-123"
+        assertEquals(link, playlistLink("Слушайте плейлист $link?utm_source=share"))
+        assertNull(playlistLink("https://music.yandex.ru.example.org/playlists/abc"))
+        assertNull(playlistLink("Исполнитель — Трек"))
+    }
+
+    @Test
     fun soundiizKeepsOrderAndDropsOnlyRepeatedPairs() {
         val csv = "\uFEFFtitle,artist,album,isrc,platform,trackId,duration,addedDate,addedBy,url\r\n" +
             "\"A, B\",\"Автор\",,,Yandex Music,1,,,,\r\n" +
