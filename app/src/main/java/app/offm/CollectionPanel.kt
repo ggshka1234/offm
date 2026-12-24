@@ -1,0 +1,208 @@
+package app.offm
+
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+private fun space(bytes: Long): String = when {
+    bytes < 1024 -> "$bytes Б"
+    bytes < 1024 * 1024 -> "%.1f КБ".format(bytes / 1024.0)
+    bytes < 1024 * 1024 * 1024 -> "%.1f МБ".format(bytes / 1048576.0)
+    else -> "%.2f ГБ".format(bytes / 1073741824.0)
+}
+
+@Composable
+fun StorageLabel(tracks: List<Track>) {
+    val total = remember(tracks) { tracks.sumOf { it.bytes } }
+    Text("Файлов: ${tracks.size}  ·  ${space(total)}",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+@Composable
+fun CollectionPanel(model: PlayerModel) {
+    var search by rememberSaveable { mutableStateOf("") }
+    var favorites by rememberSaveable { mutableStateOf(false) }
+    val context = LocalContext.current
+    val prefs = remember(context) { context.getSharedPreferences("collection", 0) }
+    var sort by rememberSaveable {
+        mutableStateOf(LibrarySort.entries.find { it.name == prefs.getString("sort", null) }
+            ?: LibrarySort.MANUAL)
+    }
+    LaunchedEffect(sort) { prefs.edit().putString("sort", sort.name).apply() }
+    var sorting by remember { mutableStateOf(false) }
+    var removing by rememberSaveable { mutableStateOf<String?>(null) }
+    val focus = LocalFocusManager.current
+    val manual = sort == LibrarySort.MANUAL && search.isBlank() && !favorites
+    val all = model.library
+    val index = remember(all, sort) { TrackIndex(all, sort) }
+    val visible = remember(index, search, favorites) {
+        if (manual) all else index.search(search, favorites)
+    }
+    val scroll = rememberLazyListState()
+    LaunchedEffect(search, favorites, sort) { scroll.scrollToItem(0) }
+    BackHandler(enabled = search.isNotEmpty() || favorites) {
+        if (search.isNotEmpty()) search = "" else favorites = false
+    }
+    OutlinedTextField(
+        value = search, onValueChange = { search = it }, singleLine = true,
+        placeholder = { Text("Название или исполнитель", maxLines = 1) },
+        modifier = Modifier.fillMaxWidth(),
+        leadingIcon = { Icon(Icons.Default.Search, "Поиск") },
+        trailingIcon = {
+            if (search.isNotEmpty()) IconButton(onClick = { search = "" }) {
+                Icon(Icons.Default.Clear, "Очистить поиск")
+            }
+        },
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() })
+    )
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween) {
+        Box {
+            TextButton(onClick = { sorting = true }) {
+                Text(sort.label)
+                Icon(Icons.Default.ArrowDropDown, "Сортировка")
+            }
+            DropdownMenu(expanded = sorting, onDismissRequest = { sorting = false }) {
+                for (choice in LibrarySort.entries) {
+                    DropdownMenuItem(text = { Text(choice.label) }, onClick = {
+                        sort = choice
+                        sorting = false
+                    })
+                }
+            }
+        }
+        FilterChip(selected = favorites, onClick = { favorites = !favorites },
+            label = { Text("Избранное") }, leadingIcon = {
+                Icon(if (favorites) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                    null, Modifier.size(18.dp))
+            })
+    }
+    if (visible.isEmpty()) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text(when {
+                all.isEmpty() -> "Добавьте аудиофайлы через «Импорт»"
+                search.isNotEmpty() -> "Совпадений нет"
+                else -> "Нажмите на сердце рядом с треком"
+            }, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    } else {
+        LazyColumn(state = scroll) {
+            itemsIndexed(visible, key = { _, track -> track.id }) { i, track ->
+                var menu by remember { mutableStateOf(false) }
+                Row(Modifier.fillMaxWidth().clickable {
+                    focus.clearFocus()
+                    model.playLibrary(track, visible)
+                }.padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Cover(track, 44)
+                    Labels(track, model.queue.getOrNull(model.index)?.id == track.id, Modifier.weight(1f))
+                    Text(if (sort == LibrarySort.PLAYS) "×${track.plays}" else time(track.duration),
+                        style = MaterialTheme.typography.bodySmall)
+                    IconButton(onClick = { model.favorite(track) }) {
+                        Icon(if (track.favorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                            if (track.favorite) "Убрать из избранного" else "В избранное",
+                            tint = if (track.favorite) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Box {
+                        IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Действия") }
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            Text("${space(track.bytes)}  ·  Прослушиваний: ${track.plays}",
+                                Modifier.padding(16.dp, 8.dp), style = MaterialTheme.typography.bodySmall)
+                            if (manual) {
+                                DropdownMenuItem(text = { Text("Поднять выше") }, enabled = i > 0,
+                                    onClick = { menu = false; model.moveInLibrary(track, -1) })
+                                DropdownMenuItem(text = { Text("Опустить ниже") }, enabled = i < all.lastIndex,
+                                    onClick = { menu = false; model.moveInLibrary(track, 1) })
+                            } else {
+                                DropdownMenuItem(text = { Text("Перейти к ручному порядку") }, onClick = {
+                                    menu = false
+                                    search = ""
+                                    favorites = false
+                                    sort = LibrarySort.MANUAL
+                                })
+                            }
+                            DropdownMenuItem(enabled = !model.importing, text = {
+                                Text("Удалить…", color = MaterialTheme.colorScheme.error)
+                            }, onClick = { menu = false; removing = track.id })
+                        }
+                    }
+                }
+            }
+        }
+    }
+    all.firstOrNull { it.id == removing }?.let { track ->
+        DeleteTrack(track, onCancel = { removing = null }, onDelete = { original ->
+            removing = null
+            model.remove(track, original)
+        })
+    }
+}
+
+@Composable
+private fun DeleteTrack(track: Track, onCancel: () -> Unit, onDelete: (Uri?) -> Unit) {
+    var original by rememberSaveable(track.id) { mutableStateOf<Uri?>(null) }
+    val picker = rememberLauncherForActivityResult(OpenDocument()) { original = it }
+    val context = LocalContext.current
+    val name by produceState<String?>(null, original) {
+        value = null
+        val uri = original ?: return@produceState
+        value = withContext(Dispatchers.IO) {
+            runCatching {
+                context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                    ?.use { if (it.moveToFirst()) it.getString(0) else null }
+            }.getOrNull() ?: uri.lastPathSegment
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text("Удалить с устройства?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(track.title, style = MaterialTheme.typography.titleMedium)
+                Text(track.artist)
+                Text("Копия Offm (${space(track.bytes)}) исчезнет из коллекции и очереди.")
+                if (original == null) {
+                    Text("Исходный файл сохранится.")
+                    TextButton(onClick = { picker.launch(arrayOf("audio/*")) }) {
+                        Text("Выбрать исходник для удаления")
+                    }
+                } else {
+                    Text("Также будет удалён выбранный файл: ${name.orEmpty()}. Это действие необратимо.",
+                        color = MaterialTheme.colorScheme.error)
+                    TextButton(onClick = { original = null }) { Text("Оставить исходник") }
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = { onDelete(original) }, enabled = original == null || name != null,
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError)) {
+                Text(if (original == null) "Удалить копию" else "Удалить оба файла")
+            }
+        },
+        dismissButton = { TextButton(onClick = onCancel) { Text("Отмена") } }
+    )
+}

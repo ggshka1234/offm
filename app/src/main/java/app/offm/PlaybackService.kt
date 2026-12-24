@@ -20,9 +20,14 @@ class PlaybackService : MediaSessionService() {
 
     private val memory by lazy { PlaybackMemory(this) }
     private val handler = Handler(Looper.getMainLooper())
+    private val listens = ListenCounter { id ->
+        val db = Library.open(this)
+        db.queryExecutor.execute { db.tracks().countListen(id) }
+    }
     private val checkpoint = object : Runnable {
         override fun run() {
             if (!session.player.isPlaying) return
+            listens.sample(session.player)
             memory.save(session.player)
             handler.postDelayed(this, 1000)
         }
@@ -56,6 +61,7 @@ class PlaybackService : MediaSessionService() {
             .build()
         registerReceiver(wiredHeadset, IntentFilter(AudioManager.ACTION_HEADSET_PLUG))
         player.addListener(memory)
+        player.addListener(listens)
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 handler.removeCallbacks(checkpoint)
@@ -70,6 +76,7 @@ class PlaybackService : MediaSessionService() {
         handler.removeCallbacks(checkpoint)
         unregisterReceiver(wiredHeadset)
         memory.save(session.player)
+        session.player.removeListener(listens)
         session.player.removeListener(memory)
         session.player.release()
         session.release()

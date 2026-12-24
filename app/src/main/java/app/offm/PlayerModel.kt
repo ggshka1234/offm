@@ -10,14 +10,12 @@ import android.content.ComponentName
 import androidx.core.content.ContextCompat
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
-import androidx.room.Room
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 
 class PlayerModel(app: Application) : AndroidViewModel(app) {
-    private val database = Room.databaseBuilder(app, Library::class.java, "library.db")
-        .addMigrations(addPlaylists)
-        .build()
+    private val database = Library.open(app)
     val playlists = PlaylistImport(app, database, viewModelScope)
     private val memory = PlaybackMemory(app)
     private val tracks = database.tracks()
@@ -80,12 +78,20 @@ class PlayerModel(app: Application) : AndroidViewModel(app) {
         player.addListener(listener)
         update(player)
         viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                app.recoverCollection(tracks, tracks.observe().first())
+            }
             tracks.observe().collect { list ->
+                val valid = list.mapTo(hashSetOf()) { it.id }
+                for (i in player.mediaItemCount - 1 downTo 0) {
+                    if (player.getMediaItemAt(i).mediaId !in valid) player.removeMediaItem(i)
+                }
                 val known = (0 until player.mediaItemCount).mapTo(hashSetOf()) {
                     player.getMediaItemAt(it).mediaId
                 }
                 library = list
                 if (list.isNotEmpty() && player.mediaItemCount == 0) {
+                    player.pause()
                     memory.restore(player, list.map(::item))
                 } else if (!memory.playlistOnly) {
                     val additions = list.filterNot { it.id in known }.map(::item)
@@ -107,7 +113,7 @@ class PlayerModel(app: Application) : AndroidViewModel(app) {
         repeatMode = player.repeatMode
         canSkipBack = player.hasPreviousMediaItem()
         canSkipForward = player.hasNextMediaItem()
-        if (refreshQueue && library.isNotEmpty()) {
+        if (refreshQueue) {
             val byId = library.associateBy { it.id }
             val timeline = player.currentTimeline
             queue = buildList {
@@ -194,11 +200,52 @@ class PlayerModel(app: Application) : AndroidViewModel(app) {
         player.play()
     }
 
-    fun playLibrary(track: Track) {
+    fun favorite(track: Track) {
+        viewModelScope.launch { tracks.toggleFavorite(track.id) }
+    }
+
+    fun moveInLibrary(track: Track, offset: Int) {
+        val from = library.indexOfFirst { it.id == track.id }
+        val to = from + offset
+        if (from < 0 || to !in library.indices) return
+        val other = library[to]
+        viewModelScope.launch {
+            tracks.swap(track, other)
+            val player = controller ?: return@launch
+            if (!memory.playlistOnly && maxOf(from, to) < player.mediaItemCount &&
+                player.getMediaItemAt(from).mediaId == track.id &&
+                player.getMediaItemAt(to).mediaId == other.id) {
+                player.moveMediaItem(from, to)
+            }
+        }
+    }
+
+    fun remove(track: Track, original: Uri?) {
+        if (importing) return
+        importing = true
+        viewModelScope.launch {
+            try {
+                withContext(NonCancellable + Dispatchers.IO) {
+                    getApplication<Application>().removeTrack(tracks, track, original)
+                }
+                messages.send("Удалено: " + track.title)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                messages.send((e as? IllegalArgumentException)?.message
+                    ?: "Не удалось удалить файл. Проверьте доступ к нему.")
+            } finally {
+                importing = false
+            }
+        }
+    }
+
+    fun playLibrary(track: Track, visible: List<Track> = library) {
         val player = controller ?: return
-        if (memory.playlistOnly) {
-            memory.playlistOnly = false
-            player.setMediaItems(library.map(::item), library.indexOf(track).coerceAtLeast(0), 0)
+        val scoped = visible !== library
+        if (memory.playlistOnly || scoped) {
+            memory.playlistOnly = scoped
+            player.setMediaItems(visible.map(::item), visible.indexOf(track).coerceAtLeast(0), 0)
             player.prepare()
             player.play()
         } else select(track)
@@ -231,6 +278,5 @@ class PlayerModel(app: Application) : AndroidViewModel(app) {
     override fun onCleared() {
         controller?.removeListener(listener)
         MediaController.releaseFuture(connection)
-        database.close()
     }
 }

@@ -17,22 +17,60 @@ data class Track(
     val title: String,
     val artist: String,
     val duration: Long,
-    val added: Long
+    val added: Long,
+    @ColumnInfo(defaultValue = "0") val favorite: Boolean = false,
+    @ColumnInfo(defaultValue = "0") val plays: Long = 0,
+    @ColumnInfo(defaultValue = "0") val bytes: Long = 0,
+    @ColumnInfo(defaultValue = "0") val manualOrder: Long = 0
 )
 
 @Dao
 interface Tracks {
-    @Query("SELECT * FROM Track ORDER BY added, rowid")
+    @Query("SELECT * FROM Track ORDER BY manualOrder, added, rowid")
     fun observe(): Flow<List<Track>>
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insert(track: Track): Long
+
+    @Query("SELECT COALESCE(MAX(manualOrder), 0) + 1 FROM Track")
+    suspend fun nextOrder(): Long
+
+    @Query("UPDATE Track SET favorite = NOT favorite WHERE id = :id")
+    suspend fun toggleFavorite(id: String)
+
+    @Query("UPDATE Track SET plays = plays + 1 WHERE id = :id")
+    fun countListen(id: String)
+
+    @Query("UPDATE Track SET bytes = :size WHERE id = :id")
+    suspend fun setSize(id: String, size: Long)
+
+    @Query("UPDATE Track SET manualOrder = :rank WHERE id = :id")
+    suspend fun rank(id: String, rank: Long)
+
+    @Transaction
+    suspend fun swap(first: Track, second: Track) {
+        rank(first.id, second.manualOrder)
+        rank(second.id, first.manualOrder)
+    }
+
+    @Query("DELETE FROM Track WHERE id = :id")
+    suspend fun remove(id: String): Int
 }
 
-@Database(entities = [Track::class, Playlist::class], version = 2, exportSchema = false)
+@Database(entities = [Track::class, Playlist::class], version = 3, exportSchema = false)
 abstract class Library : RoomDatabase() {
     abstract fun tracks(): Tracks
     abstract fun playlists(): Playlists
+
+    companion object {
+        @Volatile private var shared: Library? = null
+
+        fun open(context: Context): Library = shared ?: synchronized(this) {
+            shared ?: Room.databaseBuilder(context.applicationContext, Library::class.java, "library.db")
+                .addMigrations(addPlaylists, collectionMigration)
+                .build().also { shared = it }
+        }
+    }
 }
 
 fun Context.audio(id: String) = File(filesDir, "$id.audio")
@@ -51,7 +89,9 @@ class Importer(private val context: Context, private val tracks: Tracks) {
             val id = hash.digest().joinToString("") { "%02x".format(it) }
             val local = context.audio(id)
             if (local.exists()) return false
-            val track = metadata(temp, uri, id)
+            val track = metadata(temp, uri, id).copy(
+                bytes = temp.length(), manualOrder = tracks.nextOrder()
+            )
             if (!temp.renameTo(local)) throw IOException()
             try {
                 return tracks.insert(track) != -1L

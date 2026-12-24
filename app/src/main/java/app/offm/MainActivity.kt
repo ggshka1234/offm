@@ -111,27 +111,25 @@ private fun CollectionScreen(model: PlayerModel) {
                     Text("Импорт")
                 }
             }
-            if (!showQueue) {
+            if (!showQueue) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = {
                     model.playlists.rescan()
                     model.playlists.visible = true
-                }) { Text("Плейлисты · Яндекс Музыка") }
+                }) { Text("Плейлисты") }
+                Spacer(Modifier.weight(1f))
+                StorageLabel(model.library)
             }
             if (model.importing) LinearProgressIndicator(Modifier.fillMaxWidth())
-            if (model.library.isEmpty()) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("Выберите аудиофайлы для прослушивания офлайн",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+            if (!showQueue) {
+                CollectionPanel(model)
             } else {
-                val visible = if (showQueue) model.queue else model.library
-                LazyColumn(state = key(showQueue) { androidx.compose.foundation.lazy.rememberLazyListState() }) {
-                    itemsIndexed(visible, key = { _, track -> track.id }) { i, track ->
-                        Row(Modifier.fillMaxWidth().clickable { if (showQueue) model.select(track) else model.playLibrary(track) }.padding(vertical = 9.dp),
+                LazyColumn {
+                    itemsIndexed(model.queue, key = { _, track -> track.id }) { i, track ->
+                        Row(Modifier.fillMaxWidth().clickable { model.select(track) }.padding(vertical = 9.dp),
                             verticalAlignment = Alignment.CenterVertically) {
                             Cover(track, 48)
-                            Labels(track, model.queue.getOrNull(model.index)?.id == track.id, Modifier.weight(1f))
-                            if (showQueue && !model.shuffled && i > 0) {
+                            Labels(track, model.index == i, Modifier.weight(1f))
+                            if (!model.shuffled && i > 0) {
                                 IconButton(onClick = { model.moveUp(i) }) {
                                     Icon(Icons.Default.KeyboardArrowUp, "Поднять в очереди")
                                 }
@@ -146,7 +144,7 @@ private fun CollectionScreen(model: PlayerModel) {
 }
 
 @Composable
-private fun Labels(track: Track, selected: Boolean, modifier: Modifier) {
+internal fun Labels(track: Track, selected: Boolean, modifier: Modifier) {
     Column(modifier.padding(horizontal = 12.dp)) {
         Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold,
             color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
@@ -156,7 +154,7 @@ private fun Labels(track: Track, selected: Boolean, modifier: Modifier) {
 }
 
 @Composable
-private fun Cover(track: Track, size: Int) {
+internal fun Cover(track: Track, size: Int) {
     val file = LocalContext.current.audio(track.id)
     val cover = produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, track.id) {
         value = withContext(Dispatchers.IO) {
@@ -187,7 +185,7 @@ private fun Cover(track: Track, size: Int) {
     }
 }
 
-private fun time(ms: Long) = "%d:%02d".format(ms / 60000, ms / 1000 % 60)
+internal fun time(ms: Long) = "%d:%02d".format(ms / 60000, ms / 1000 % 60)
 
 @Composable
 private fun Controls(track: Track, model: PlayerModel) {
