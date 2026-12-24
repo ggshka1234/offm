@@ -29,9 +29,10 @@ interface Tracks {
     suspend fun insert(track: Track): Long
 }
 
-@Database(entities = [Track::class], version = 1, exportSchema = false)
+@Database(entities = [Track::class, Playlist::class], version = 2, exportSchema = false)
 abstract class Library : RoomDatabase() {
     abstract fun tracks(): Tracks
+    abstract fun playlists(): Playlists
 }
 
 fun Context.audio(id: String) = File(filesDir, "$id.audio")

@@ -9,10 +9,16 @@ class PlaybackMemory(context: Context) : Player.Listener {
     private val prefs = context.getSharedPreferences("playback", Context.MODE_PRIVATE)
 
     // IDs remain stable across imports and activity recreation.
+    var playlistOnly: Boolean
+        get() = prefs.getBoolean("playlistOnly", false)
+        set(value) { prefs.edit().putBoolean("playlistOnly", value).apply() }
+
     fun restore(player: MediaController, items: List<MediaItem>) {
         val byId = items.associateBy { it.mediaId }.toMutableMap()
         val saved = prefs.getString("queue", null).orEmpty().split(',')
-        val queue = saved.mapNotNull { byId.remove(it) } + byId.values
+        val ordered = saved.mapNotNull { byId.remove(it) }
+        if (ordered.isEmpty()) playlistOnly = false
+        val queue = if (playlistOnly) ordered else ordered + byId.values
         val index = queue.indexOfFirst { it.mediaId == prefs.getString("track", null) }
         val position = if (index >= 0) prefs.getLong("position", 0L) else 0L
         player.setMediaItems(queue, index.coerceAtLeast(0), position)

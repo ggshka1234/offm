@@ -15,7 +15,11 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 
 class PlayerModel(app: Application) : AndroidViewModel(app) {
-    private val database = Room.databaseBuilder(app, Library::class.java, "library.db").build()
+    private val database = Room.databaseBuilder(app, Library::class.java, "library.db")
+        .addMigrations(addPlaylists)
+        .build()
+    val playlists = PlaylistImport(app, database, viewModelScope)
+    private val memory = PlaybackMemory(app)
     private val tracks = database.tracks()
     private val importer = Importer(app, tracks)
     val messages = Channel<String>(Channel.BUFFERED)
@@ -80,21 +84,12 @@ class PlayerModel(app: Application) : AndroidViewModel(app) {
                 val known = (0 until player.mediaItemCount).mapTo(hashSetOf()) {
                     player.getMediaItemAt(it).mediaId
                 }
-                val additions = list.filterNot { it.id in known }.map { track ->
-                    val metadata = MediaMetadata.Builder()
-                        .setTitle(track.title)
-                        .setArtist(track.artist)
-                        .build()
-                    MediaItem.Builder()
-                        .setMediaId(track.id)
-                        .setUri(Uri.fromFile(app.audio(track.id)))
-                        .setMediaMetadata(metadata)
-                        .build()
-                }
                 library = list
-                if (additions.isNotEmpty()) {
-                    if (player.mediaItemCount == 0) PlaybackMemory(app).restore(player, additions)
-                    else player.addMediaItems(additions)
+                if (list.isNotEmpty() && player.mediaItemCount == 0) {
+                    memory.restore(player, list.map(::item))
+                } else if (!memory.playlistOnly) {
+                    val additions = list.filterNot { it.id in known }.map(::item)
+                    if (additions.isNotEmpty()) player.addMediaItems(additions)
                 }
                 update(player)
             }
@@ -174,6 +169,39 @@ class PlayerModel(app: Application) : AndroidViewModel(app) {
 
     fun moveUp(i: Int) {
         if (!shuffled && i in 1..queue.lastIndex) controller?.moveMediaItem(i, i - 1)
+    }
+
+    private fun item(track: Track): MediaItem {
+        val app = getApplication<Application>()
+        return MediaItem.Builder()
+            .setMediaId(track.id)
+            .setUri(Uri.fromFile(app.audio(track.id)))
+            .setMediaMetadata(MediaMetadata.Builder()
+                .setTitle(track.title)
+                .setArtist(track.artist)
+                .build())
+            .build()
+    }
+
+    fun playPlaylist(list: MatchedPlaylist, first: Track) {
+        val player = controller ?: return
+        val start = list.playable.indexOfFirst { it.id == first.id }
+        if (start < 0) return
+        memory.playlistOnly = true
+        player.shuffleModeEnabled = false
+        player.setMediaItems(list.playable.map(::item), start, 0)
+        player.prepare()
+        player.play()
+    }
+
+    fun playLibrary(track: Track) {
+        val player = controller ?: return
+        if (memory.playlistOnly) {
+            memory.playlistOnly = false
+            player.setMediaItems(library.map(::item), library.indexOf(track).coerceAtLeast(0), 0)
+            player.prepare()
+            player.play()
+        } else select(track)
     }
 
     fun select(track: Track) {

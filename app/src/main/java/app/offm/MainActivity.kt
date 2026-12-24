@@ -1,5 +1,6 @@
 package app.offm
 
+import android.content.Intent
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.os.Bundle
@@ -41,9 +42,34 @@ import kotlinx.coroutines.withContext
 class MainActivity : ComponentActivity() {
     private val model by viewModels<PlayerModel>()
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        receiveList(intent)
+    }
+
+    private fun receiveList(intent: Intent) {
+        if (intent.action != Intent.ACTION_SEND || intent.type !in setOf(
+                "text/plain", "text/csv", "text/tab-separated-values", "application/csv"
+            )) return
+        val imports = model.playlists
+        @Suppress("DEPRECATION")
+        val file = intent.getParcelableExtra<android.net.Uri>(Intent.EXTRA_STREAM)
+        if (file != null && file.scheme == "content" &&
+            intent.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0) {
+            imports.open()
+            imports.fromFile(file)
+            return
+        }
+        val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString() ?: return
+        imports.open(text = text)
+        if (text.isNotBlank()) imports.fromText()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (savedInstanceState == null) receiveList(intent)
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(
                 background = Color(0xFF101214), surface = Color(0xFF1D2124),
@@ -65,7 +91,11 @@ private fun CollectionScreen(model: PlayerModel) {
         model.queue.getOrNull(model.index)?.let { Controls(it, model) }
     }) { padding ->
         Column(Modifier.padding(padding).padding(horizontal = 20.dp)) {
-            Row(Modifier.fillMaxWidth().padding(vertical = 18.dp),
+            if (model.playlists.visible) {
+                PlaylistScreen(model)
+                return@Column
+            }
+            Row(Modifier.fillMaxWidth().padding(vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Text(if (showQueue) "Очередь · ${model.queue.size}" else "Коллекция",
                     Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
@@ -81,6 +111,12 @@ private fun CollectionScreen(model: PlayerModel) {
                     Text("Импорт")
                 }
             }
+            if (!showQueue) {
+                TextButton(onClick = {
+                    model.playlists.rescan()
+                    model.playlists.visible = true
+                }) { Text("Плейлисты · Яндекс Музыка") }
+            }
             if (model.importing) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (model.library.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -91,7 +127,7 @@ private fun CollectionScreen(model: PlayerModel) {
                 val visible = if (showQueue) model.queue else model.library
                 LazyColumn(state = key(showQueue) { androidx.compose.foundation.lazy.rememberLazyListState() }) {
                     itemsIndexed(visible, key = { _, track -> track.id }) { i, track ->
-                        Row(Modifier.fillMaxWidth().clickable { model.select(track) }.padding(vertical = 9.dp),
+                        Row(Modifier.fillMaxWidth().clickable { if (showQueue) model.select(track) else model.playLibrary(track) }.padding(vertical = 9.dp),
                             verticalAlignment = Alignment.CenterVertically) {
                             Cover(track, 48)
                             Labels(track, model.queue.getOrNull(model.index)?.id == track.id, Modifier.weight(1f))
