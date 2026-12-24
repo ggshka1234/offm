@@ -1,0 +1,208 @@
+package app.offm
+
+import android.app.Application
+import android.net.Uri
+import androidx.compose.runtime.*
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.media3.common.*
+import android.content.ComponentName
+import androidx.core.content.ContextCompat
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import androidx.room.Room
+import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+
+class PlayerModel(app: Application) : AndroidViewModel(app) {
+    private val database = Room.databaseBuilder(app, Library::class.java, "library.db").build()
+    private val tracks = database.tracks()
+    private val importer = Importer(app, tracks)
+    val messages = Channel<String>(Channel.BUFFERED)
+    var library by mutableStateOf(emptyList<Track>())
+        private set
+    var importing by mutableStateOf(false)
+        private set
+    var playing by mutableStateOf(false)
+        private set
+    var index by mutableIntStateOf(0)
+        private set
+    var position by mutableLongStateOf(0L)
+        private set
+
+    var queue by mutableStateOf(emptyList<Track>())
+        private set
+    var shuffled by mutableStateOf(false)
+        private set
+    var repeatMode by mutableIntStateOf(Player.REPEAT_MODE_OFF)
+        private set
+    var canSkipBack by mutableStateOf(false)
+        private set
+    var canSkipForward by mutableStateOf(false)
+        private set
+
+    private val connection = MediaController.Builder(
+        app, SessionToken(app, ComponentName(app, PlaybackService::class.java))
+    ).buildAsync()
+    private var controller: MediaController? = null
+
+    private val listener = object : Player.Listener {
+        override fun onEvents(player: Player, events: Player.Events) {
+            update(player, events.containsAny(
+                Player.EVENT_TIMELINE_CHANGED, Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED
+            ))
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            controller?.pause()
+            messages.trySend("Не удалось воспроизвести трек")
+        }
+    }
+
+    init {
+        connection.addListener({
+            if (viewModelScope.isActive && !connection.isCancelled) {
+                try {
+                    connect(app, connection.get())
+                } catch (e: java.util.concurrent.ExecutionException) {
+                    messages.trySend("Не удалось подключиться к плееру")
+                }
+            }
+        }, ContextCompat.getMainExecutor(app))
+    }
+
+    private fun connect(app: Application, player: MediaController) {
+        controller = player
+        player.addListener(listener)
+        update(player)
+        viewModelScope.launch {
+            tracks.observe().collect { list ->
+                val known = (0 until player.mediaItemCount).mapTo(hashSetOf()) {
+                    player.getMediaItemAt(it).mediaId
+                }
+                val additions = list.filterNot { it.id in known }.map { track ->
+                    val metadata = MediaMetadata.Builder()
+                        .setTitle(track.title)
+                        .setArtist(track.artist)
+                        .build()
+                    MediaItem.Builder()
+                        .setMediaId(track.id)
+                        .setUri(Uri.fromFile(app.audio(track.id)))
+                        .setMediaMetadata(metadata)
+                        .build()
+                }
+                library = list
+                if (additions.isNotEmpty()) {
+                    if (player.mediaItemCount == 0) PlaybackMemory(app).restore(player, additions)
+                    else player.addMediaItems(additions)
+                }
+                update(player)
+            }
+        }
+        viewModelScope.launch {
+            while (true) {
+                if (player.isPlaying) position = player.currentPosition
+                delay(250)
+            }
+        }
+    }
+
+    private fun update(player: Player, refreshQueue: Boolean = true) {
+        shuffled = player.shuffleModeEnabled
+        repeatMode = player.repeatMode
+        canSkipBack = player.hasPreviousMediaItem()
+        canSkipForward = player.hasNextMediaItem()
+        if (refreshQueue && library.isNotEmpty()) {
+            val byId = library.associateBy { it.id }
+            val timeline = player.currentTimeline
+            queue = buildList {
+                var i = timeline.getFirstWindowIndex(shuffled)
+                while (i != C.INDEX_UNSET) {
+                    byId[player.getMediaItemAt(i).mediaId]?.let { add(it) }
+                    i = timeline.getNextWindowIndex(i, Player.REPEAT_MODE_OFF, shuffled)
+                }
+            }
+        }
+        playing = player.playWhenReady && player.playbackState != Player.STATE_ENDED
+        index = queue.indexOfFirst { it.id == player.currentMediaItem?.mediaId }.coerceAtLeast(0)
+        position = player.currentPosition
+    }
+
+    fun importFiles(files: List<Uri>) {
+        if (importing || files.isEmpty()) return
+        importing = true
+        viewModelScope.launch {
+            var added = 0
+            var failed = 0
+            try {
+                withContext(Dispatchers.IO) {
+                    for (uri in files) {
+                        ensureActive()
+                        try {
+                            if (importer.add(uri)) added++
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            failed++
+                        }
+                    }
+                }
+                val duplicates = files.size - added - failed
+                messages.send("Добавлено: $added · Повторов: $duplicates · Ошибок: $failed")
+            } finally {
+                importing = false
+            }
+        }
+    }
+
+    fun shuffle() {
+        controller?.shuffleModeEnabled = !shuffled
+    }
+
+    fun cycleRepeat() {
+        controller?.repeatMode = when (repeatMode) {
+            Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+            Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+            else -> Player.REPEAT_MODE_OFF
+        }
+    }
+
+    fun skip(forward: Boolean) {
+        val player = controller ?: return
+        if (forward) player.seekToNextMediaItem() else player.seekToPreviousMediaItem()
+    }
+
+    fun moveUp(i: Int) {
+        if (!shuffled && i in 1..queue.lastIndex) controller?.moveMediaItem(i, i - 1)
+    }
+
+    fun select(track: Track) {
+        val player = controller ?: return
+        val i = (0 until player.mediaItemCount).firstOrNull {
+            player.getMediaItemAt(it).mediaId == track.id
+        } ?: return
+        player.seekTo(i, 0)
+        player.prepare()
+        player.play()
+    }
+
+    fun toggle() {
+        val player = controller ?: return
+        if (playing) player.pause()
+        else if (player.playbackState == Player.STATE_ENDED) queue.firstOrNull()?.let(::select)
+        else {
+            player.prepare()
+            player.play()
+        }
+    }
+
+    fun seek(ms: Long) {
+        controller?.seekTo(ms)
+    }
+
+    override fun onCleared() {
+        controller?.removeListener(listener)
+        MediaController.releaseFuture(connection)
+        database.close()
+    }
+}

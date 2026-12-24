@@ -1,0 +1,78 @@
+package app.offm
+
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.media.AudioManager
+import android.os.Handler
+import android.os.Looper
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.MediaSession
+import androidx.media3.session.MediaSessionService
+
+class PlaybackService : MediaSessionService() {
+    private lateinit var session: MediaSession
+
+    private val memory by lazy { PlaybackMemory(this) }
+    private val handler = Handler(Looper.getMainLooper())
+    private val checkpoint = object : Runnable {
+        override fun run() {
+            if (!session.player.isPlaying) return
+            memory.save(session.player)
+            handler.postDelayed(this, 1000)
+        }
+    }
+
+    // Some devices report jack removal without sending AUDIO_BECOMING_NOISY.
+    private val wiredHeadset = object : BroadcastReceiver() {
+        private var connected = false
+
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action != AudioManager.ACTION_HEADSET_PLUG) return
+            val state = intent.getIntExtra("state", -1)
+            if (connected && state == 0) session.player.pause()
+            connected = state == 1
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        val player = ExoPlayer.Builder(this)
+            .setAudioAttributes(AudioAttributes.DEFAULT, true)
+            .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_LOCAL)
+            .build()
+        val openPlayer = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        session = MediaSession.Builder(this, player)
+            .setSessionActivity(openPlayer)
+            .build()
+        registerReceiver(wiredHeadset, IntentFilter(AudioManager.ACTION_HEADSET_PLUG))
+        player.addListener(memory)
+        player.addListener(object : Player.Listener {
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                handler.removeCallbacks(checkpoint)
+                if (isPlaying) handler.postDelayed(checkpoint, 1000)
+            }
+        })
+    }
+
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo) = session
+
+    override fun onDestroy() {
+        handler.removeCallbacks(checkpoint)
+        unregisterReceiver(wiredHeadset)
+        memory.save(session.player)
+        session.player.removeListener(memory)
+        session.player.release()
+        session.release()
+        super.onDestroy()
+    }
+}
