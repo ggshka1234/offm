@@ -36,7 +36,7 @@ private fun space(bytes: Long): String = when {
 @Composable
 fun StorageLabel(tracks: List<Track>) {
     val total = remember(tracks) { tracks.sumOf { it.bytes } }
-    Text("Файлов: ${tracks.size}  ·  ${space(total)}",
+    Text("${tracks.size} ${trackWord(tracks.size)}   ·   ${space(total)}",
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
@@ -56,6 +56,7 @@ fun CollectionPanel(model: PlayerModel) {
     val focus = LocalFocusManager.current
     val manual = sort == LibrarySort.MANUAL && search.isBlank() && !favorites
     val all = model.library
+    val narrow = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 350
     val index = remember(all, sort) { TrackIndex(all, sort) }
     val visible = remember(index, search, favorites) {
         if (manual) all else index.search(search, favorites)
@@ -65,25 +66,22 @@ fun CollectionPanel(model: PlayerModel) {
     BackHandler(enabled = search.isNotEmpty() || favorites) {
         if (search.isNotEmpty()) search = "" else favorites = false
     }
-    OutlinedTextField(
-        value = search, onValueChange = { search = it }, singleLine = true,
-        placeholder = { Text("Название или исполнитель", maxLines = 1) },
-        modifier = Modifier.fillMaxWidth(),
-        leadingIcon = { Icon(Icons.Default.Search, "Поиск") },
-        trailingIcon = {
-            if (search.isNotEmpty()) IconButton(onClick = { search = "" }) {
-                Icon(Icons.Default.Clear, "Очистить поиск")
+    LibrarySearch(search, { search = it }) { focus.clearFocus() }
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f).frosted(24).padding(3.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+            LibraryTab("Треки", !favorites) { favorites = false }
+            LibraryTab("Избранное", favorites) { favorites = !favorites }
+            LibraryTab("Плейлисты", false) {
+                focus.clearFocus()
+                model.playlists.rescan()
+                model.playlists.visible = true
             }
-        },
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-        keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() })
-    )
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween) {
-        Box {
-            TextButton(onClick = { sorting = true }) {
-                Text(sort.label)
-                Icon(Icons.Default.ArrowDropDown, "Сортировка")
+        }
+        Box(Modifier.padding(start = 4.dp)) {
+            IconButton(onClick = { sorting = true }) {
+                SortGlyph(sort != LibrarySort.MANUAL, sort.label)
             }
             DropdownMenu(expanded = sorting, onDismissRequest = { sorting = false }) {
                 for (choice in LibrarySort.entries) {
@@ -94,16 +92,11 @@ fun CollectionPanel(model: PlayerModel) {
                 }
             }
         }
-        FilterChip(selected = favorites, onClick = { favorites = !favorites },
-            label = { Text("Избранное") }, leadingIcon = {
-                Icon(if (favorites) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                    null, Modifier.size(18.dp))
-            })
     }
     if (visible.isEmpty()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text(when {
-                all.isEmpty() -> "Добавьте аудиофайлы через «Импорт»"
+                all.isEmpty() -> "Нажмите «+», чтобы добавить аудиофайлы"
                 search.isNotEmpty() -> "Совпадений нет"
                 else -> "Нажмите на сердце рядом с треком"
             }, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -116,10 +109,10 @@ fun CollectionPanel(model: PlayerModel) {
                     focus.clearFocus()
                     model.playLibrary(track, visible)
                 }.padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Cover(track, 44)
+                    Cover(track, 50)
                     Labels(track, model.queue.getOrNull(model.index)?.id == track.id, Modifier.weight(1f))
-                    Text(if (sort == LibrarySort.PLAYS) "×${track.plays}" else time(track.duration),
-                        style = MaterialTheme.typography.bodySmall)
+                    if (!narrow || sort == LibrarySort.PLAYS) Text(if (sort == LibrarySort.PLAYS) "×${track.plays}" else time(track.duration),
+                        style = MaterialTheme.typography.bodySmall, color = Muted)
                     IconButton(onClick = { model.favorite(track) }) {
                         Icon(if (track.favorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                             if (track.favorite) "Убрать из избранного" else "В избранное",
@@ -127,7 +120,7 @@ fun CollectionPanel(model: PlayerModel) {
                             else MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Box {
-                        IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Действия") }
+                        IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Действия", tint = Muted, modifier = Modifier.size(20.dp)) }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                             Text("${space(track.bytes)}  ·  Прослушиваний: ${track.plays}",
                                 Modifier.padding(16.dp, 8.dp), style = MaterialTheme.typography.bodySmall)

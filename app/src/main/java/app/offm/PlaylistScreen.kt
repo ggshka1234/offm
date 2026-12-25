@@ -13,6 +13,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -37,8 +40,10 @@ fun PlaylistScreen(model: PlayerModel) {
         else imports.visible = false
     }
     BackHandler { back() }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        TextButton(onClick = ::back) { Text(if (current == null) "Коллекция" else "Назад") }
+    Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = ::back, modifier = Modifier.frosted(24)) {
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, if (current == null) "Коллекция" else "Назад")
+        }
         Spacer(Modifier.weight(1f))
         if (current == null) {
             FilledTonalButton(onClick = { imports.open() }) {
@@ -53,7 +58,7 @@ fun PlaylistScreen(model: PlayerModel) {
     if (model.importing || imports.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
     if (current == null) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Плейлисты", style = MaterialTheme.typography.titleLarge,
+            Text("Плейлисты", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
                 modifier = Modifier.weight(1f).padding(vertical = 12.dp))
             if (lists.isNotEmpty()) TextButton(onClick = {
                 imports.rescan()
@@ -64,15 +69,23 @@ fun PlaylistScreen(model: PlayerModel) {
             Text("Импортируйте список из Яндекс Музыки или вставьте названия треков.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        LazyColumn {
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             itemsIndexed(lists, key = { _, list -> list.playlist.id }) { _, list ->
-                Column(Modifier.fillMaxWidth().clickable { imports.selected = list.playlist.id }
-                    .padding(vertical = 12.dp)) {
-                    Text(list.playlist.name, fontWeight = FontWeight.SemiBold)
-                    Text("На устройстве: ${list.playable.size} из ${list.rows.size}",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                Row(Modifier.fillMaxWidth().frosted(22).clickable { imports.selected = list.playlist.id }
+                    .padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    val art = list.playable.firstOrNull()
+                    if (art != null) Cover(art, 64)
+                    else Box(Modifier.size(64.dp).frosted(16), contentAlignment = Alignment.Center) {
+                        Icon(Icons.AutoMirrored.Filled.List, null, tint = Gold)
+                    }
+                    Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+                        Text(list.playlist.name, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text("На устройстве: ${list.playable.size} из ${list.rows.size}",
+                            style = MaterialTheme.typography.bodySmall, color = Gold)
+                    }
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Открыть", tint = Muted)
                 }
-                HorizontalDivider()
             }
         }
     } else {
@@ -98,6 +111,10 @@ fun PlaylistScreen(model: PlayerModel) {
                     row.local?.let { model.playPlaylist(current, it) }
                 }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text((i + 1).toString(), Modifier.widthIn(min = 32.dp), style = MaterialTheme.typography.labelMedium)
+                    row.local?.let {
+                        Cover(it, 44)
+                        Spacer(Modifier.width(10.dp))
+                    }
                     Column(Modifier.weight(1f)) {
                         Text(row.song.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text(row.song.artist, color = MaterialTheme.colorScheme.onSurfaceVariant,
