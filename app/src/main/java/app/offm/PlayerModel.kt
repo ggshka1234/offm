@@ -16,6 +16,7 @@ import kotlinx.coroutines.channels.Channel
 
 class PlayerModel(app: Application) : AndroidViewModel(app) {
     private val database = Library.open(app)
+    val options = Options.open(app)
     val playlists = PlaylistImport(app, database, viewModelScope)
     private val memory = PlaybackMemory(app)
     private val tracks = database.tracks()

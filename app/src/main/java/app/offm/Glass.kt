@@ -12,6 +12,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -30,11 +31,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 
-internal val Gold = Color(0xFFFFDB65)
-internal val Graphite = Color(0xFF131417)
+internal val Gold: Color get() = Palette.accent
+internal val Graphite: Color get() = Palette.background
 internal val Ivory = Color(0xFFFAF9F4)
 internal val Muted = Color(0xFFB8B8BB)
-private val theme = darkColorScheme(
+private val theme get() = darkColorScheme(
     background = Graphite, surface = Color(0xFF222327), primary = Gold, onPrimary = Graphite,
     onSurface = Ivory, onBackground = Ivory, onSurfaceVariant = Muted, secondary = Gold,
     secondaryContainer = Color(0xFF44402E), onSecondaryContainer = Gold,
@@ -101,11 +102,13 @@ fun OffmScreen(model: PlayerModel) {
     val reduced = remember {
         app.getSystemService(android.app.ActivityManager::class.java)?.isLowRamDevice == true
     }
+    var settings by rememberSaveable { mutableStateOf(false) }
     MaterialTheme(colorScheme = theme, shapes = Shapes(
         medium = RoundedCornerShape(18.dp), large = RoundedCornerShape(24.dp),
         extraLarge = RoundedCornerShape(30.dp)
     )) {
         Surface(Modifier.fillMaxSize(), color = Graphite, contentColor = Ivory) {
+            if (settings) OptionsSheet(model) { settings = false }
             Backdrop(cover, false)
             Scaffold(containerColor = Color.Transparent, snackbarHost = { SnackbarHost(snack) },
                 bottomBar = {
@@ -125,12 +128,15 @@ fun OffmScreen(model: PlayerModel) {
                         Row(Modifier.fillMaxWidth().padding(vertical = if (landscape) 3.dp else 14.dp),
                             verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
-                                Text("Коллекция", fontSize = if (landscape) 23.sp else 31.sp, lineHeight = 38.sp,
+                                Text("Коллекция", fontSize = if (landscape || LocalConfiguration.current.screenWidthDp < 395) 23.sp else 31.sp, lineHeight = 38.sp,
                                     fontWeight = FontWeight.Bold, letterSpacing = (-1).sp, maxLines = 1)
                                 if (!landscape) StorageLabel(model.library)
                             }
                             if (landscape) StorageLabel(model.library)
                             WaveButton(model)
+                            IconButton(onClick = { settings = true }) {
+                                Icon(Icons.Default.Settings, "Настройки", tint = Muted)
+                            }
                             IconButton(onClick = { picker.launch(arrayOf("audio/*")) },
                                 enabled = !model.importing, modifier = Modifier.frosted(24)) {
                                 Icon(Icons.Default.Add, "Импорт аудио", tint = Gold, modifier = Modifier.size(26.dp))

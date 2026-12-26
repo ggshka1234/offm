@@ -45,6 +45,8 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    private lateinit var effects: AudioOptions
+
     override fun onCreate() {
         super.onCreate()
         val player = ExoPlayer.Builder(this)
@@ -60,6 +62,7 @@ class PlaybackService : MediaSessionService() {
             .setSessionActivity(openPlayer)
             .build()
         registerReceiver(wiredHeadset, IntentFilter(AudioManager.ACTION_HEADSET_PLUG))
+        effects = AudioOptions(this, player)
         player.addListener(memory)
         player.addListener(WaveListener(player, memory, Library.open(this), handler))
         player.addListener(listens)
@@ -79,6 +82,7 @@ class PlaybackService : MediaSessionService() {
         memory.save(session.player)
         session.player.removeListener(listens)
         session.player.removeListener(memory)
+        effects.close()
         session.player.release()
         session.release()
         super.onDestroy()

@@ -142,7 +142,8 @@ private fun recordSleeve(id: String, size: Int): Bitmap {
 @Composable
 internal fun Cover(track: Track, size: Int) {
     val art = artwork(track, large = false)
-    Box(Modifier.size(size.dp).clip(RoundedCornerShape((size * .24f).dp)).frosted()) {
+    val side = size * Palette.size / 100f
+    Box(Modifier.size(side.dp).clip(RoundedCornerShape((side * .24f).dp)).frosted()) {
         art?.let { Image(it.image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
     }
 }

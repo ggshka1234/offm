@@ -94,7 +94,7 @@ internal fun NowPlaying(
                     val width = maxWidth
                     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = height),
                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceEvenly) {
-                        val side = minOf(width - 8.dp, height * .54f, 460.dp)
+                        val side = minOf(width, height * .54f * maxOf(1f, Palette.size / 100f), 500.dp)
                         Sleeve(artwork, track, close, Modifier.size(side.coerceAtLeast(128.dp)))
                         Transport(model, track, close, compact)
                     }
@@ -106,7 +106,8 @@ internal fun NowPlaying(
 
 @Composable
 private fun Sleeve(art: Artwork?, track: Track, close: () -> Unit, modifier: Modifier) {
-    Box(modifier.aspectRatio(1f).swipe(false, close).frosted(26)) {
+    Box(modifier.aspectRatio(1f).swipe(false, close), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxSize((Palette.size / 100f).coerceAtMost(1f)).frosted(26)) {
         Crossfade(art, animationSpec = tween(220), label = "Обложка") { frame ->
             if (frame != null) {
                 Image(frame.image, "Обложка · " + track.title, Modifier.fillMaxSize(),
@@ -114,6 +115,7 @@ private fun Sleeve(art: Artwork?, track: Track, close: () -> Unit, modifier: Mod
             }
         }
         Box(Modifier.matchParentSize().border(1.dp, Color(0x32FFFFFF), RoundedCornerShape(26.dp)))
+        }
     }
 }
 

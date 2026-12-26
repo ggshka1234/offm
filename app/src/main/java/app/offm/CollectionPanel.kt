@@ -50,6 +50,9 @@ fun CollectionPanel(model: PlayerModel) {
         mutableStateOf(LibrarySort.entries.find { it.name == prefs.getString("sort", null) }
             ?: LibrarySort.MANUAL)
     }
+    LaunchedEffect(model.options.restoredSort) {
+        model.options.restoredSort?.let { sort = LibrarySort.valueOf(it); model.options.restoredSort = null }
+    }
     LaunchedEffect(sort) { prefs.edit().putString("sort", sort.name).apply() }
     var sorting by remember { mutableStateOf(false) }
     var removing by rememberSaveable { mutableStateOf<String?>(null) }
