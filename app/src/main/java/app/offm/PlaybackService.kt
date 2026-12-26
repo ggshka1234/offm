@@ -18,17 +18,42 @@ import androidx.media3.session.MediaSessionService
 class PlaybackService : MediaSessionService() {
     private lateinit var session: MediaSession
 
+    private var released = false
+    private lateinit var waveListener: WaveListener
     private val memory by lazy { PlaybackMemory(this) }
     private val handler = Handler(Looper.getMainLooper())
+    private val errors = object : Player.Listener {
+        private var failures = 0
+
+        override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+            val player = session.player
+            failures++
+            val id = player.currentMediaItem?.mediaId
+            handler.post {
+                if (released || player.playerError == null || player.currentMediaItem?.mediaId != id) return@post
+                if (player.playWhenReady && failures < player.mediaItemCount &&
+                    player.hasNextMediaItem() && player.repeatMode != Player.REPEAT_MODE_ONE) {
+                    player.seekToNextMediaItem()
+                    player.prepare()
+                } else player.pause()
+            }
+        }
+
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (isPlaying) failures = 0
+        }
+    }
+
     private val listens = ListenCounter { id ->
         val db = Library.open(this)
         db.queryExecutor.execute { db.tracks().countListen(id) }
     }
+    private var ticks = 0
     private val checkpoint = object : Runnable {
         override fun run() {
             if (!session.player.isPlaying) return
             listens.sample(session.player)
-            memory.save(session.player)
+            if (++ticks % 5 == 0) memory.save(session.player)
             handler.postDelayed(this, 1000)
         }
     }
@@ -63,8 +88,10 @@ class PlaybackService : MediaSessionService() {
             .build()
         registerReceiver(wiredHeadset, IntentFilter(AudioManager.ACTION_HEADSET_PLUG))
         effects = AudioOptions(this, player)
+        player.addListener(errors)
         player.addListener(memory)
-        player.addListener(WaveListener(player, memory, Library.open(this), handler))
+        waveListener = WaveListener(player, memory, Library.open(this), handler)
+        player.addListener(waveListener)
         player.addListener(listens)
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -77,9 +104,13 @@ class PlaybackService : MediaSessionService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo) = session
 
     override fun onDestroy() {
-        handler.removeCallbacks(checkpoint)
+        released = true
+        handler.removeCallbacksAndMessages(null)
         unregisterReceiver(wiredHeadset)
         memory.save(session.player)
+        waveListener.detach()
+        session.player.removeListener(waveListener)
+        session.player.removeListener(errors)
         session.player.removeListener(listens)
         session.player.removeListener(memory)
         effects.close()

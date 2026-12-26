@@ -11,6 +11,7 @@ import androidx.core.content.ContextCompat
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 
@@ -49,6 +50,10 @@ class PlayerModel(app: Application) : AndroidViewModel(app) {
     ).buildAsync()
     private var controller: MediaController? = null
 
+    private var queueIndices = emptyMap<String, Int>()
+    var foreground = false
+    private var knownTracks = emptyMap<String, Track>()
+
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
             update(player, events.containsAny(
@@ -57,8 +62,7 @@ class PlayerModel(app: Application) : AndroidViewModel(app) {
         }
 
         override fun onPlayerError(error: PlaybackException) {
-            controller?.pause()
-            messages.trySend("Не удалось воспроизвести трек")
+            messages.trySend("Не удалось воспроизвести файл. Проверьте его в коллекции.")
         }
     }
 
@@ -82,8 +86,23 @@ class PlayerModel(app: Application) : AndroidViewModel(app) {
             withContext(Dispatchers.IO) {
                 app.recoverCollection(tracks, tracks.observe().first())
             }
-            tracks.observe().collect { list ->
-                val valid = list.mapTo(hashSetOf()) { it.id }
+            tracks.observe().conflate().collect { changed ->
+                // Batch Room emissions during multi-file imports instead of rebuilding the timeline per file.
+                val list = if (importing) {
+                    while (importing) delay(100)
+                    tracks.observe().first()
+                } else changed
+                if (list == library && player.mediaItemCount > 0) return@collect
+                val lookup = withContext(Dispatchers.Default) { list.associateBy { it.id } }
+                val valid = lookup.keys
+                val sameMembers = knownTracks.keys == valid
+                knownTracks = lookup
+                if (sameMembers && player.mediaItemCount > 0) {
+                    library = list
+                    queue = queue.mapNotNull { lookup[it.id] }
+                    update(player, false)
+                    return@collect
+                }
                 for (i in player.mediaItemCount - 1 downTo 0) {
                     if (player.getMediaItemAt(i).mediaId !in valid) player.removeMediaItem(i)
                 }
@@ -105,8 +124,8 @@ class PlayerModel(app: Application) : AndroidViewModel(app) {
         }
         viewModelScope.launch {
             while (true) {
-                if (player.isPlaying) position = player.currentPosition
-                delay(250)
+                if (foreground && player.isPlaying) position = player.currentPosition
+                delay(if (foreground && player.isPlaying) 250L else 1000L)
             }
         }
     }
@@ -117,18 +136,23 @@ class PlayerModel(app: Application) : AndroidViewModel(app) {
         canSkipBack = player.hasPreviousMediaItem()
         canSkipForward = player.hasNextMediaItem()
         if (refreshQueue) {
-            val byId = library.associateBy { it.id }
+            val byId = knownTracks
+            val indices = HashMap<String, Int>(library.size)
             val timeline = player.currentTimeline
             queue = buildList {
                 var i = timeline.getFirstWindowIndex(shuffled)
                 while (i != C.INDEX_UNSET) {
-                    byId[player.getMediaItemAt(i).mediaId]?.let { add(it) }
+                    byId[player.getMediaItemAt(i).mediaId]?.let {
+                        indices[it.id] = size
+                        add(it)
+                    }
                     i = timeline.getNextWindowIndex(i, Player.REPEAT_MODE_OFF, shuffled)
                 }
             }
+            queueIndices = indices
         }
         playing = player.playWhenReady && player.playbackState != Player.STATE_ENDED
-        index = queue.indexOfFirst { it.id == player.currentMediaItem?.mediaId }.coerceAtLeast(0)
+        index = queueIndices[player.currentMediaItem?.mediaId] ?: 0
         position = player.currentPosition
     }
 

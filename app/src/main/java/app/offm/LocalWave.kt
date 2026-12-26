@@ -53,6 +53,7 @@ class WaveListener(
     private val main: Handler
 ) : Player.Listener {
     private var revision = 0
+    fun detach() { revision++ }
 
     override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
         if (!memory.wave || reason != Player.DISCONTINUITY_REASON_SEEK ||

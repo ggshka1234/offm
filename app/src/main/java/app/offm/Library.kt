@@ -106,7 +106,9 @@ class Importer(private val context: Context, private val tracks: Tracks) {
             )
             if (!temp.renameTo(local)) throw IOException()
             try {
-                return tracks.insert(track) != -1L
+                return kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                    tracks.insert(track) != -1L
+                }
             } catch (error: Exception) {
                 local.delete()
                 throw error

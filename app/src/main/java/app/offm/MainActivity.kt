@@ -35,6 +35,23 @@ class MainActivity : ComponentActivity() {
         if (text.isNotBlank() && playlistLink(text) == null) imports.fromText()
     }
 
+    @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
+            level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) dropCachedCovers()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        model.foreground = true
+    }
+
+    override fun onStop() {
+        model.foreground = false
+        super.onStop()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val bars = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)

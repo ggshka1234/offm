@@ -34,7 +34,7 @@ class PlaylistImport(
     private val dao = db.playlists()
     val lists = combine(db.tracks().observe(), dao.observe(), refresh) { tracks, playlists, _ ->
         matchPlaylists(context, tracks, playlists)
-    }.flowOn(Dispatchers.IO).stateIn(scope, SharingStarted.Eagerly, emptyList())
+    }.flowOn(Dispatchers.IO).stateIn(scope, SharingStarted.WhileSubscribed(3000, replayExpirationMillis = 0), emptyList())
 
     fun rescan() {
         refresh.value++

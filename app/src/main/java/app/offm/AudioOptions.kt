@@ -32,7 +32,6 @@ class AudioOptions(private val context: Context, private val player: ExoPlayer) 
     }
 
     init {
-        options.prefs.unregisterOnSharedPreferenceChangeListener(this)
         options.prefs.registerOnSharedPreferenceChangeListener(this)
         player.addListener(this)
         applyProfile()
@@ -81,7 +80,7 @@ class AudioOptions(private val context: Context, private val player: ExoPlayer) 
             check(value.enabled)
             return value
         } catch (e: RuntimeException) {
-            value.release()
+            if (effect == null) value.release()
             throw e
         }
     }
@@ -93,6 +92,8 @@ class AudioOptions(private val context: Context, private val player: ExoPlayer) 
             preview?.let { previewEq = equalizer(it.audioSessionId, previewEq) }
         } catch (_: RuntimeException) {
             options.eqError = true
+            eq?.release()
+            previewEq?.release()
             eq = null
             previewEq = null
         }

@@ -34,6 +34,12 @@ private class BitmapCache(kb: Int) : LruCache<String, Artwork>(kb) {
 
 private val thumbs = BitmapCache(2048)
 private val albums = BitmapCache(4096)
+
+internal fun dropCachedCovers() {
+    // Composables still holding a visible frame own it until disposal; never recycle it here.
+    thumbs.evictAll()
+    albums.evictAll()
+}
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 private val coverIO = Dispatchers.IO.limitedParallelism(2)
 

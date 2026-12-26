@@ -8,6 +8,9 @@ import androidx.media3.session.MediaController
 class PlaybackMemory(context: Context) : Player.Listener {
     private val prefs = context.getSharedPreferences("playback", Context.MODE_PRIVATE)
 
+    // Frequent position checkpoints must not rewrite a large queue every second.
+    private val checkpoint = context.getSharedPreferences("transport", Context.MODE_PRIVATE)
+
     // IDs remain stable across imports and activity recreation.
     var playlistOnly: Boolean
         get() = prefs.getBoolean("playlistOnly", false)
@@ -53,11 +56,12 @@ class PlaybackMemory(context: Context) : Player.Listener {
             playlistOnly = false
         }
         val queue = if (playlistOnly) ordered else ordered + byId.values
-        val index = queue.indexOfFirst { it.mediaId == prefs.getString("track", null) }
-        val position = if (index >= 0) prefs.getLong("position", 0L) else 0L
+        val savedState = if (checkpoint.contains("track")) checkpoint else prefs
+        val index = queue.indexOfFirst { it.mediaId == savedState.getString("track", null) }
+        val position = if (index >= 0) savedState.getLong("position", 0L) else 0L
         player.setMediaItems(queue, index.coerceAtLeast(0), position)
-        player.repeatMode = prefs.getInt("repeat", Player.REPEAT_MODE_OFF)
-        player.shuffleModeEnabled = prefs.getBoolean("shuffle", false)
+        player.repeatMode = savedState.getInt("repeat", Player.REPEAT_MODE_OFF)
+        player.shuffleModeEnabled = savedState.getBoolean("shuffle", false)
         player.prepare()
     }
 
@@ -74,7 +78,7 @@ class PlaybackMemory(context: Context) : Player.Listener {
     fun save(player: Player) {
         val track = player.currentMediaItem ?: return
         val position = if (player.playbackState == Player.STATE_ENDED) 0L else player.currentPosition
-        prefs.edit()
+        checkpoint.edit()
             .putString("track", track.mediaId)
             .putLong("position", position.coerceAtLeast(0L))
             .putInt("repeat", player.repeatMode)

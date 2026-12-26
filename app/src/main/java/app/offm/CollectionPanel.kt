@@ -60,10 +60,20 @@ fun CollectionPanel(model: PlayerModel) {
     val manual = sort == LibrarySort.MANUAL && search.isBlank() && !favorites
     val all = model.library
     val narrow = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 350
-    val index = remember(all, sort) { TrackIndex(all, sort) }
-    val visible = remember(index, search, favorites) {
-        if (manual) all else index.search(search, favorites)
+    val index by produceState<TrackIndex?>(null, all, sort) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { TrackIndex(all, sort) }
     }
+    val filtered by produceState(emptyList<Track>(), index, search, favorites, manual) {
+        if (!manual) {
+            val current = index
+            val query = search
+            val liked = favorites
+            if (current != null) value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                current.search(query, liked)
+            }
+        }
+    }
+    val visible = if (manual) all else filtered
     val scroll = rememberLazyListState()
     LaunchedEffect(search, favorites, sort) { scroll.scrollToItem(0) }
     BackHandler(enabled = search.isNotEmpty() || favorites) {
