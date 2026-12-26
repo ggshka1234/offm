@@ -60,8 +60,9 @@ fun CollectionPanel(model: PlayerModel) {
     val manual = sort == LibrarySort.MANUAL && search.isBlank() && !favorites
     val all = model.library
     val narrow = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 350
-    val index by produceState<TrackIndex?>(null, all, sort) {
-        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { TrackIndex(all, sort) }
+    var index by remember { mutableStateOf<TrackIndex?>(null) }
+    LaunchedEffect(all, sort) {
+        index = withContext(Dispatchers.Default) { TrackIndex(all, sort) }
     }
     val filtered by produceState(emptyList<Track>(), index, search, favorites, manual) {
         if (!manual) {
@@ -172,10 +173,10 @@ private fun DeleteTrack(track: Track, onCancel: () -> Unit, onDelete: (Uri?) -> 
     var original by rememberSaveable(track.id) { mutableStateOf<Uri?>(null) }
     val picker = rememberLauncherForActivityResult(OpenDocument()) { original = it }
     val context = LocalContext.current
-    val name by produceState<String?>(null, original) {
-        value = null
-        val uri = original ?: return@produceState
-        value = withContext(Dispatchers.IO) {
+    var name by remember(original) { mutableStateOf<String?>(null) }
+    LaunchedEffect(original) {
+        val uri = original ?: return@LaunchedEffect
+        name = withContext(Dispatchers.IO) {
             runCatching {
                 context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
                     ?.use { if (it.moveToFirst()) it.getString(0) else null }

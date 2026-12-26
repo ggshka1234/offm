@@ -55,6 +55,7 @@ class WaveListener(
     private var revision = 0
     fun detach() { revision++ }
 
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
         if (!memory.wave || reason != Player.DISCONTINUITY_REASON_SEEK ||
             oldPosition.mediaItemIndex == newPosition.mediaItemIndex || !player.playWhenReady) return

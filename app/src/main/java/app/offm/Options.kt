@@ -38,13 +38,15 @@ data class Tuning(
     }
 }
 
-class Options private constructor(private val app: Context) {
+class Options private constructor(app: Context) {
     companion object {
         @Volatile private var shared: Options? = null
         fun open(context: Context) = shared ?: synchronized(this) {
             shared ?: Options(context.applicationContext).also { shared = it }
         }
     }
+    private val resolver = app.contentResolver
+    private val collection = app.getSharedPreferences("collection", Context.MODE_PRIVATE)
     val prefs = app.getSharedPreferences("audio_options", Context.MODE_PRIVATE)
     var restoredSort by mutableStateOf<String?>(null)
     var value by mutableStateOf(read())
@@ -84,14 +86,14 @@ class Options private constructor(private val app: Context) {
     // Only preferences, never credentials, media, playback history or a running timer.
     fun export(uri: Uri) {
         check(value.backup)
-        val sort = app.getSharedPreferences("collection", 0).getString("sort", null)
+        val sort = collection.getString("sort", null)
         val data = value.json().put("sort", sort).toString(2)
-        checkNotNull(app.contentResolver.openOutputStream(uri, "wt")).bufferedWriter().use { it.write(data) }
+        checkNotNull(resolver.openOutputStream(uri, "wt")).bufferedWriter().use { it.write(data) }
     }
 
     fun restore(uri: Uri): Pair<Tuning, String?> {
         check(value.backup)
-        val source = checkNotNull(app.contentResolver.openInputStream(uri)).bufferedReader().use {
+        val source = checkNotNull(resolver.openInputStream(uri)).bufferedReader().use {
             val buf = CharArray(16385)
             var length = 0
             while (length < buf.size) {
@@ -107,7 +109,7 @@ class Options private constructor(private val app: Context) {
     }
 
     fun applyBackup(data: Pair<Tuning, String?>) {
-        data.second?.let { app.getSharedPreferences("collection", 0).edit().putString("sort", it).apply() }
+        data.second?.let { collection.edit().putString("sort", it).apply() }
         restoredSort = data.second
         change(data.first)
     }
