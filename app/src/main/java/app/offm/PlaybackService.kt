@@ -61,6 +61,7 @@ class PlaybackService : MediaSessionService() {
             .build()
         registerReceiver(wiredHeadset, IntentFilter(AudioManager.ACTION_HEADSET_PLUG))
         player.addListener(memory)
+        player.addListener(WaveListener(player, memory, Library.open(this), handler))
         player.addListener(listens)
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {

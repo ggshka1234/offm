@@ -21,7 +21,10 @@ data class Track(
     @ColumnInfo(defaultValue = "0") val favorite: Boolean = false,
     @ColumnInfo(defaultValue = "0") val plays: Long = 0,
     @ColumnInfo(defaultValue = "0") val bytes: Long = 0,
-    @ColumnInfo(defaultValue = "0") val manualOrder: Long = 0
+    @ColumnInfo(defaultValue = "0") val manualOrder: Long = 0,
+    @ColumnInfo(defaultValue = "0") val skips: Long = 0,
+    @ColumnInfo(defaultValue = "0") val lastHeard: Long = 0,
+    @ColumnInfo(defaultValue = "0") val waveSaved: Boolean = false
 )
 
 @Dao
@@ -38,7 +41,16 @@ interface Tracks {
     @Query("UPDATE Track SET favorite = NOT favorite WHERE id = :id")
     suspend fun toggleFavorite(id: String)
 
-    @Query("UPDATE Track SET plays = plays + 1 WHERE id = :id")
+    @Query("UPDATE Track SET waveSaved = NOT waveSaved WHERE id = :id")
+    suspend fun toggleWaveSaved(id: String)
+
+    @Query("UPDATE Track SET skips = MIN(20, skips + 1) WHERE id = :id AND :position < MIN(duration / 2, 30000)")
+    fun skipInWave(id: String, position: Long)
+
+    @Query("SELECT * FROM Track")
+    fun forWave(): List<Track>
+
+    @Query("UPDATE Track SET plays = plays + 1, skips = MAX(0, skips - 1), lastHeard = CAST(strftime('%s','now') AS INTEGER) * 1000 WHERE id = :id")
     fun countListen(id: String)
 
     @Query("UPDATE Track SET bytes = :size WHERE id = :id")
@@ -57,7 +69,7 @@ interface Tracks {
     suspend fun remove(id: String): Int
 }
 
-@Database(entities = [Track::class, Playlist::class], version = 3, exportSchema = false)
+@Database(entities = [Track::class, Playlist::class], version = 4, exportSchema = false)
 abstract class Library : RoomDatabase() {
     abstract fun tracks(): Tracks
     abstract fun playlists(): Playlists
@@ -67,7 +79,7 @@ abstract class Library : RoomDatabase() {
 
         fun open(context: Context): Library = shared ?: synchronized(this) {
             shared ?: Room.databaseBuilder(context.applicationContext, Library::class.java, "library.db")
-                .addMigrations(addPlaylists, collectionMigration)
+                .addMigrations(addPlaylists, collectionMigration, waveMigration)
                 .build().also { shared = it }
         }
     }

@@ -89,6 +89,7 @@ fun OffmScreen(model: PlayerModel) {
     LaunchedEffect(model) {
         for (message in model.messages) snack.showSnackbar(message)
     }
+    LaunchedEffect(model.playlists.visible) { if (model.playlists.visible) model.waveScreen = false }
     LaunchedEffect(track == null, model.playlists.visible) {
         if (track == null || model.playlists.visible) {
             expanded = false
@@ -114,7 +115,9 @@ fun OffmScreen(model: PlayerModel) {
                     }
                 }) { padding ->
                 Column(Modifier.padding(padding).padding(horizontal = 18.dp)) {
-                    if (model.playlists.visible) {
+                    if (model.waveScreen) {
+                        WaveScreen(model)
+                    } else if (model.playlists.visible) {
                         PlaylistScreen(model)
                     } else if (queue) {
                         QueuePanel(model) { queue = false }
@@ -127,6 +130,7 @@ fun OffmScreen(model: PlayerModel) {
                                 if (!landscape) StorageLabel(model.library)
                             }
                             if (landscape) StorageLabel(model.library)
+                            WaveButton(model)
                             IconButton(onClick = { picker.launch(arrayOf("audio/*")) },
                                 enabled = !model.importing, modifier = Modifier.frosted(24)) {
                                 Icon(Icons.Default.Add, "Импорт аудио", tint = Gold, modifier = Modifier.size(26.dp))
@@ -145,6 +149,7 @@ fun OffmScreen(model: PlayerModel) {
                     BackHandler { expanded = false }
                     NowPlaying(model, track, cover, close = { expanded = false },
                         openQueue = {
+                            model.waveScreen = false
                             model.playlists.visible = false
                             queue = true
                             expanded = false

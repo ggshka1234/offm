@@ -73,7 +73,7 @@ internal fun NowPlaying(
                 IconButton(onClick = close, modifier = Modifier.frosted(24)) {
                     Icon(Icons.Default.KeyboardArrowDown, "Свернуть плеер", Modifier.size(28.dp))
                 }
-                Text("Сейчас играет", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(if (model.inWave) "Моя волна" else "Сейчас играет", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 IconButton(onClick = openQueue, modifier = Modifier.frosted(24)) {
                     Icon(Icons.AutoMirrored.Filled.List, "Очередь")
                 }
@@ -138,11 +138,12 @@ private fun Transport(model: PlayerModel, track: Track, close: () -> Unit, compa
         Row(Modifier.fillMaxWidth().padding(top = if (compact) 4.dp else 12.dp).frosted(42)
             .padding(vertical = 10.dp, horizontal = 4.dp),
             horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-            ModeIcon(model, false)
+            if (model.inWave) SaveWaveButton(model, track) else ModeIcon(model, false)
             SkipButton(model, false)
             PlayButton(model, true)
             SkipButton(model, true)
-            ModeIcon(model, true)
+            if (model.inWave) TextButton(onClick = model::stopWave) { Text("Выйти") }
+            else ModeIcon(model, true)
         }
     }
 }

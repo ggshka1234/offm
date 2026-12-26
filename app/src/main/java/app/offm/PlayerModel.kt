@@ -90,10 +90,12 @@ class PlayerModel(app: Application) : AndroidViewModel(app) {
                     player.getMediaItemAt(it).mediaId
                 }
                 library = list
+                if (inWave && list.isEmpty()) stopWave()
                 if (list.isNotEmpty() && player.mediaItemCount == 0) {
                     player.pause()
                     memory.restore(player, list.map(::item))
-                } else if (!memory.playlistOnly) {
+                    inWave = memory.wave
+                } else if (!memory.playlistOnly || inWave) {
                     val additions = list.filterNot { it.id in known }.map(::item)
                     if (additions.isNotEmpty()) player.addMediaItems(additions)
                 }
@@ -156,11 +158,60 @@ class PlayerModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    var inWave by mutableStateOf(memory.wave)
+        private set
+    var waveScreen by mutableStateOf(false)
+
+    private var waveJob: Job? = null
+
+    fun startWave() {
+        val player = controller ?: return
+        if (library.isEmpty()) return
+        val last = player.currentMediaItem?.mediaId.takeIf { player.isPlaying || inWave }
+        val snapshot = library
+        waveJob?.cancel()
+        waveJob = viewModelScope.launch {
+            val ranked = withContext(Dispatchers.IO) {
+                val app = getApplication<Application>()
+                LocalWave.rank(snapshot.filter { app.audio(it.id).isFile }, last)
+            }
+            if (ranked.isEmpty()) {
+                messages.trySend("В коллекции нет доступных файлов")
+                return@launch
+            }
+            if (library !== snapshot) {
+                messages.trySend("Коллекция изменилась. Запустите волну ещё раз.")
+                return@launch
+            }
+            memory.beginWave(player)
+            inWave = true
+            player.shuffleModeEnabled = false
+            player.repeatMode = Player.REPEAT_MODE_ALL
+            player.setMediaItems(ranked.map(::item), 0, 0)
+            player.prepare()
+            player.play()
+        }
+    }
+
+    fun stopWave() {
+        waveJob?.cancel()
+        val player = controller ?: return
+        if (!inWave) return
+        inWave = false
+        memory.endWave(player, library.map(::item))
+    }
+
+    fun saveWave(track: Track) {
+        viewModelScope.launch { tracks.toggleWaveSaved(track.id) }
+    }
+
     fun shuffle() {
+        if (inWave) return
         controller?.shuffleModeEnabled = !shuffled
     }
 
     fun cycleRepeat() {
+        if (inWave) return
         controller?.repeatMode = when (repeatMode) {
             Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
             Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
@@ -193,6 +244,7 @@ class PlayerModel(app: Application) : AndroidViewModel(app) {
         val player = controller ?: return
         val start = list.playable.indexOfFirst { it.id == first.id }
         if (start < 0) return
+        stopWave()
         memory.playlistOnly = true
         player.shuffleModeEnabled = false
         player.setMediaItems(list.playable.map(::item), start, 0)
@@ -242,6 +294,7 @@ class PlayerModel(app: Application) : AndroidViewModel(app) {
 
     fun playLibrary(track: Track, visible: List<Track> = library) {
         val player = controller ?: return
+        stopWave()
         val scoped = visible !== library
         if (memory.playlistOnly || scoped) {
             memory.playlistOnly = scoped
@@ -252,6 +305,7 @@ class PlayerModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun select(track: Track) {
+        waveJob?.cancel()
         val player = controller ?: return
         val i = (0 until player.mediaItemCount).firstOrNull {
             player.getMediaItemAt(it).mediaId == track.id
