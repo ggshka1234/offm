@@ -11,6 +11,11 @@
         tools:targetApi="33"
         android:theme="@android:style/Theme.Material.NoActionBar"
         android:enableOnBackInvokedCallback="true">
+        <receiver android:name="androidx.media3.session.MediaButtonReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MEDIA_BUTTON"/>
+            </intent-filter>
+        </receiver>
         <service android:name=".PlaybackService"
             android:foregroundServiceType="mediaPlayback"
             android:exported="false">

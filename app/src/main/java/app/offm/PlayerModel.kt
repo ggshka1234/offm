@@ -253,17 +253,7 @@ class PlayerModel(app: Application) : AndroidViewModel(app) {
         if (!shuffled && i in 1..queue.lastIndex) controller?.moveMediaItem(i, i - 1)
     }
 
-    private fun item(track: Track): MediaItem {
-        val app = getApplication<Application>()
-        return MediaItem.Builder()
-            .setMediaId(track.id)
-            .setUri(Uri.fromFile(app.audio(track.id)))
-            .setMediaMetadata(MediaMetadata.Builder()
-                .setTitle(track.title)
-                .setArtist(track.artist)
-                .build())
-            .build()
-    }
+    private fun item(track: Track) = getApplication<Application>().playbackItem(track)
 
     fun playPlaylist(list: MatchedPlaylist, first: Track) {
         val player = controller ?: return

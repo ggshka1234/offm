@@ -1,10 +1,24 @@
 package app.offm
 
 import android.content.Context
+import android.net.Uri
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
+import androidx.media3.session.MediaSession
 
+internal fun Context.playbackItem(track: Track): MediaItem =
+    MediaItem.Builder()
+        .setMediaId(track.id)
+        .setUri(Uri.fromFile(audio(track.id)))
+        .setMediaMetadata(MediaMetadata.Builder()
+            .setTitle(track.title)
+            .setArtist(track.artist)
+            .build())
+        .build()
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class PlaybackMemory(context: Context) : Player.Listener {
     private val prefs = context.getSharedPreferences("playback", Context.MODE_PRIVATE)
 
@@ -48,6 +62,12 @@ class PlaybackMemory(context: Context) : Player.Listener {
     }
 
     fun restore(player: MediaController, items: List<MediaItem>) {
+        val saved = resumeQueue(player, items)
+        player.setMediaItems(saved.mediaItems, saved.startIndex, saved.startPositionMs)
+        player.prepare()
+    }
+
+    fun resumeQueue(player: Player, items: List<MediaItem>): MediaSession.MediaItemsWithStartPosition {
         val byId = items.associateBy { it.mediaId }.toMutableMap()
         val saved = prefs.getString("queue", null).orEmpty().split(',')
         val ordered = saved.mapNotNull { byId.remove(it) }
@@ -59,10 +79,9 @@ class PlaybackMemory(context: Context) : Player.Listener {
         val savedState = if (checkpoint.contains("track")) checkpoint else prefs
         val index = queue.indexOfFirst { it.mediaId == savedState.getString("track", null) }
         val position = if (index >= 0) savedState.getLong("position", 0L) else 0L
-        player.setMediaItems(queue, index.coerceAtLeast(0), position)
         player.repeatMode = savedState.getInt("repeat", Player.REPEAT_MODE_OFF)
         player.shuffleModeEnabled = savedState.getBoolean("shuffle", false)
-        player.prepare()
+        return MediaSession.MediaItemsWithStartPosition(queue, index.coerceAtLeast(0), position)
     }
 
     override fun onEvents(player: Player, events: Player.Events) {

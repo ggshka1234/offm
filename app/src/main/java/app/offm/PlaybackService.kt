@@ -14,6 +14,16 @@ import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.SettableFuture
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.first
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class PlaybackService : MediaSessionService() {
@@ -73,6 +83,42 @@ class PlaybackService : MediaSessionService() {
 
     private lateinit var effects: AudioOptions
 
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    // A media button can restart the service without ever creating MainActivity.
+    private val controls = object : MediaSession.Callback {
+        override fun onPlaybackResumption(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo
+        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+            val result = SettableFuture.create<MediaSession.MediaItemsWithStartPosition>()
+            val job = serviceScope.launch {
+                try {
+                    val items = withContext(Dispatchers.IO) {
+                        val tracks = Library.open(this@PlaybackService).tracks().observe().first()
+                        tracks.filter { audio(it.id).isFile }.map { playbackItem(it) }
+                    }
+                    val player = mediaSession.player
+                    if (items.isEmpty() || player.mediaItemCount > 0) {
+                        result.setException(IllegalStateException("No pending playback to restore"))
+                    } else {
+                        result.set(memory.resumeQueue(player, items))
+                    }
+                } catch (e: CancellationException) {
+                    result.cancel(false)
+                    throw e
+                } catch (e: Exception) {
+                    result.setException(e)
+                }
+            }
+            result.addListener(
+                { if (result.isCancelled) job.cancel() },
+                androidx.core.content.ContextCompat.getMainExecutor(this@PlaybackService)
+            )
+            return result
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         val player = ExoPlayer.Builder(this)
@@ -85,6 +131,7 @@ class PlaybackService : MediaSessionService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         session = MediaSession.Builder(this, player)
+            .setCallback(controls)
             .setSessionActivity(openPlayer)
             .build()
         registerReceiver(wiredHeadset, IntentFilter(AudioManager.ACTION_HEADSET_PLUG))
@@ -106,6 +153,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         released = true
+        serviceScope.cancel()
         handler.removeCallbacksAndMessages(null)
         unregisterReceiver(wiredHeadset)
         memory.save(session.player)
