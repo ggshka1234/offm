@@ -51,7 +51,14 @@ class PlayerModel(app: Application) : AndroidViewModel(app) {
     private var controller: MediaController? = null
 
     private var queueIndices = emptyMap<String, Int>()
+    // Shuffle changes display order, while seekTo always takes the timeline index.
+    private var timelineIndices = emptyMap<String, Int>()
     var foreground = false
+        set(value) {
+            field = value
+            controller?.let(::syncProgress)
+        }
+    private var progressJob: Job? = null
     private var knownTracks = emptyMap<String, Track>()
 
     private val listener = object : Player.Listener {
@@ -122,10 +129,19 @@ class PlayerModel(app: Application) : AndroidViewModel(app) {
                 update(player)
             }
         }
-        viewModelScope.launch {
-            while (true) {
-                if (foreground && player.isPlaying) position = player.currentPosition
-                delay(if (foreground && player.isPlaying) 250L else 1000L)
+    }
+
+    private fun syncProgress(player: Player) {
+        if (!foreground || !player.isPlaying) {
+            progressJob?.cancel()
+            progressJob = null
+            return
+        }
+        if (progressJob?.isActive == true) return
+        progressJob = viewModelScope.launch {
+            while (isActive) {
+                position = player.currentPosition
+                delay(250L)
             }
         }
     }
@@ -139,21 +155,25 @@ class PlayerModel(app: Application) : AndroidViewModel(app) {
             val byId = knownTracks
             val indices = HashMap<String, Int>(library.size)
             val timeline = player.currentTimeline
+            val positions = if (shuffled) HashMap<String, Int>(library.size) else indices
             queue = buildList {
                 var i = timeline.getFirstWindowIndex(shuffled)
                 while (i != C.INDEX_UNSET) {
                     byId[player.getMediaItemAt(i).mediaId]?.let {
                         indices[it.id] = size
                         add(it)
+                        if (shuffled) positions[it.id] = i
                     }
                     i = timeline.getNextWindowIndex(i, Player.REPEAT_MODE_OFF, shuffled)
                 }
             }
             queueIndices = indices
+            timelineIndices = positions
         }
         playing = player.playWhenReady && player.playbackState != Player.STATE_ENDED
         index = queueIndices[player.currentMediaItem?.mediaId] ?: 0
         position = player.currentPosition
+        syncProgress(player)
     }
 
     fun importFiles(files: List<Uri>) {
@@ -322,9 +342,14 @@ class PlayerModel(app: Application) : AndroidViewModel(app) {
     fun select(track: Track) {
         waveJob?.cancel()
         val player = controller ?: return
-        val i = (0 until player.mediaItemCount).firstOrNull {
-            player.getMediaItemAt(it).mediaId == track.id
-        } ?: return
+        val cached = timelineIndices[track.id]
+        val i = if (cached != null && cached < player.mediaItemCount &&
+            player.getMediaItemAt(cached).mediaId == track.id) cached else {
+            // A controller update can still be in flight after a queue replacement.
+            (0 until player.mediaItemCount).firstOrNull {
+                player.getMediaItemAt(it).mediaId == track.id
+            } ?: return
+        }
         player.seekTo(i, 0)
         player.prepare()
         player.play()

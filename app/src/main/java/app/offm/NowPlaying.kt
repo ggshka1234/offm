@@ -4,6 +4,7 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -41,9 +42,10 @@ internal fun MiniPlayer(model: PlayerModel, track: Track, art: Artwork?, expand:
     Box(Modifier.navigationBarsPadding().padding(horizontal = 12.dp, vertical = 9.dp)
         .fillMaxWidth().frosted(25, dense = true).swipe(true, expand)
         .clickable(onClickLabel = "Открыть плеер", onClick = expand)) {
-        art?.frost?.let {
-            Image(it, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop, alpha = .10f)
-        }
+        val accent = art?.tint ?: Gold
+        Box(Modifier.matchParentSize().background(Brush.horizontalGradient(
+            listOf(accent.copy(alpha = .14f), Color.Transparent, Gold.copy(alpha = .04f))
+        )))
         Row(Modifier.fillMaxWidth().padding(11.dp, 10.dp, 8.dp, 13.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Cover(track, 46)
@@ -65,15 +67,20 @@ internal fun MiniPlayer(model: PlayerModel, track: Track, art: Artwork?, expand:
 internal fun NowPlaying(
     model: PlayerModel, track: Track, artwork: Artwork?, close: () -> Unit, openQueue: () -> Unit
 ) {
-    Box(Modifier.fillMaxSize().background(Graphite)) {
+    Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { } }) {
         Backdrop(artwork, true)
         Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 20.dp)) {
-            Row(Modifier.fillMaxWidth().padding(vertical = 8.dp),
+            Row(Modifier.fillMaxWidth().swipe(false, close).padding(vertical = 8.dp),
                 horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = close, modifier = Modifier.frosted(24)) {
                     Icon(Icons.Default.KeyboardArrowDown, "Свернуть плеер", Modifier.size(28.dp))
                 }
-                Text(if (model.inWave) "Моя волна" else "Сейчас играет", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.weight(1f)) {
+                    Text(if (model.inWave) "Моя волна" else "Сейчас играет",
+                        style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text("${model.index + 1} из ${model.queue.size}",
+                        style = MaterialTheme.typography.labelSmall, color = Muted)
+                }
                 IconButton(onClick = openQueue, modifier = Modifier.frosted(24)) {
                     Icon(Icons.AutoMirrored.Filled.List, "Очередь")
                 }
@@ -92,11 +99,17 @@ internal fun NowPlaying(
                     val compact = maxHeight < 515.dp
                     val height = maxHeight
                     val width = maxWidth
-                    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = height),
+                    val scroll = rememberScrollState()
+                    Column(Modifier.fillMaxWidth().verticalScroll(scroll).heightIn(min = height),
                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceEvenly) {
-                        val side = minOf(width, height * .54f * maxOf(1f, Palette.size / 100f), 500.dp)
-                        Sleeve(artwork, track, close, Modifier.size(side.coerceAtLeast(128.dp)))
-                        Transport(model, track, close, compact)
+                        // Leave enough height for playback controls even on a short portrait display.
+                        val available = (height - if (compact) 235.dp else 266.dp).coerceAtLeast(104.dp)
+                        val side = minOf(width, available, 500.dp,
+                            height * .58f * maxOf(1f, Palette.size / 100f))
+                        // With overflow the whole sleeve and title must scroll with the controls.
+                        val dismiss = if (scroll.maxValue == 0) close else null
+                        Sleeve(artwork, track, dismiss, Modifier.size(side.coerceAtLeast(128.dp)))
+                        Transport(model, track, dismiss, compact)
                     }
                 }
             }
@@ -105,27 +118,30 @@ internal fun NowPlaying(
 }
 
 @Composable
-private fun Sleeve(art: Artwork?, track: Track, close: () -> Unit, modifier: Modifier) {
-    Box(modifier.aspectRatio(1f).swipe(false, close), contentAlignment = Alignment.Center) {
-        Box(Modifier.fillMaxSize((Palette.size / 100f).coerceAtMost(1f)).frosted(26)) {
-        Crossfade(art, animationSpec = tween(220), label = "Обложка") { frame ->
-            if (frame != null) {
-                Image(frame.image, "Обложка · " + track.title, Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop)
+private fun Sleeve(art: Artwork?, track: Track, close: (() -> Unit)?, modifier: Modifier) {
+    val frame = modifier.aspectRatio(1f)
+    Box(if (close == null) frame else frame.swipe(false, close), contentAlignment = Alignment.Center) {
+        val shape = RoundedCornerShape(26.dp)
+        Box(Modifier.fillMaxSize((Palette.size / 100f).coerceAtMost(1f))
+            .clip(shape).background(Color(0xFF28292C)).border(1.dp, Color(0x34FFFFFF), shape)) {
+            if (art != null) {
+                Crossfade(art, animationSpec = tween(180), label = "Обложка") { frame ->
+                    Image(frame.image, "Обложка · " + track.title, Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop)
+                }
             }
-        }
-        Box(Modifier.matchParentSize().border(1.dp, Color(0x32FFFFFF), RoundedCornerShape(26.dp)))
         }
     }
 }
 
 @Composable
-private fun Transport(model: PlayerModel, track: Track, close: () -> Unit, compact: Boolean) {
+private fun Transport(model: PlayerModel, track: Track, close: (() -> Unit)?, compact: Boolean) {
     Column(Modifier.widthIn(max = 490.dp).fillMaxWidth().padding(vertical = if (compact) 6.dp else 12.dp)) {
-        Row(Modifier.fillMaxWidth().swipe(false, close).padding(start = 4.dp),
+        val title = Modifier.fillMaxWidth().padding(start = 4.dp)
+        Row(if (close == null) title else title.swipe(false, close),
             verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(track.title, fontWeight = FontWeight.Bold, fontSize = if (compact) 22.sp else 26.sp,
+                Text(track.title, fontWeight = FontWeight.Bold, fontSize = if (compact) 22.sp else 27.sp,
                     lineHeight = 31.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(track.artist, color = Gold, style = MaterialTheme.typography.titleMedium,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -153,7 +169,7 @@ private fun Transport(model: PlayerModel, track: Track, close: () -> Unit, compa
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun Timeline(model: PlayerModel, track: Track) {
-    var drag by remember(track.id) { mutableStateOf<Float?>(null) }
+    var drag by remember(track.id, model.index) { mutableStateOf<Float?>(null) }
     val total = track.duration.coerceAtLeast(1L).toFloat()
     val ms = (drag ?: model.position.toFloat()).coerceIn(0f, total)
     Slider(value = ms, onValueChange = { drag = it }, valueRange = 0f..total,

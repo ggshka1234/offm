@@ -6,6 +6,10 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -41,6 +45,7 @@ fun StorageLabel(tracks: List<Track>) {
 }
 
 @Composable
+@OptIn(ExperimentalLayoutApi::class)
 fun CollectionPanel(model: PlayerModel) {
     var search by rememberSaveable { mutableStateOf("") }
     var favorites by rememberSaveable { mutableStateOf(false) }
@@ -81,12 +86,12 @@ fun CollectionPanel(model: PlayerModel) {
         if (search.isNotEmpty()) search = "" else favorites = false
     }
     LibrarySearch(search, { search = it }) { focus.clearFocus() }
-    Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 8.dp),
+    if (!WindowInsets.isImeVisible) Row(Modifier.fillMaxWidth().padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.weight(1f).frosted(24).padding(3.dp),
             horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
             LibraryTab("Треки", !favorites) { favorites = false }
-            LibraryTab("Избранное", favorites) { favorites = !favorites }
+            LibraryTab("Избранное", favorites) { favorites = true }
             LibraryTab("Плейлисты", false) {
                 focus.clearFocus()
                 model.playlists.rescan()
@@ -116,17 +121,21 @@ fun CollectionPanel(model: PlayerModel) {
             }, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     } else {
-        LazyColumn(state = scroll) {
+        LazyColumn(state = scroll, contentPadding = PaddingValues(vertical = 4.dp)) {
             itemsIndexed(visible, key = { _, track -> track.id }) { i, track ->
+                val current = model.queue.getOrNull(model.index)?.id == track.id
                 var menu by remember { mutableStateOf(false) }
-                Row(Modifier.fillMaxWidth().clickable {
+                val highlight = if (current) Gold.copy(alpha = .085f) else Color.Transparent
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+                    .background(highlight).clickable {
                     focus.clearFocus()
                     model.playLibrary(track, visible)
-                }.padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                }.padding(start = 7.dp, top = 7.dp, bottom = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
                     Cover(track, 50)
-                    Labels(track, model.queue.getOrNull(model.index)?.id == track.id, Modifier.weight(1f))
+                    Labels(track, current, Modifier.weight(1f))
                     if (!narrow || sort == LibrarySort.PLAYS) Text(if (sort == LibrarySort.PLAYS) "×${track.plays}" else time(track.duration),
-                        style = MaterialTheme.typography.bodySmall, color = Muted)
+                        style = MaterialTheme.typography.bodySmall, color = if (current) Gold else Muted)
                     IconButton(onClick = { model.favorite(track) }) {
                         Icon(if (track.favorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                             if (track.favorite) "Убрать из избранного" else "В избранное",

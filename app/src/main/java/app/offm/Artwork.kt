@@ -9,6 +9,7 @@ import android.graphics.Shader
 import android.media.MediaMetadataRetriever
 import android.util.LruCache
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
@@ -149,7 +150,8 @@ private fun recordSleeve(id: String, size: Int): Bitmap {
 internal fun Cover(track: Track, size: Int) {
     val art = artwork(track, large = false)
     val side = size * Palette.size / 100f
-    Box(Modifier.size(side.dp).clip(RoundedCornerShape((side * .24f).dp)).frosted()) {
+    val shape = RoundedCornerShape((side * .26f).dp)
+    Box(Modifier.size(side.dp).clip(shape).background(Color(0xFF2C2D31))) {
         art?.let { Image(it.image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
     }
 }

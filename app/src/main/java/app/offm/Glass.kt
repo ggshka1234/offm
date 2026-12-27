@@ -5,6 +5,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -49,31 +53,30 @@ internal fun Modifier.frosted(radius: Int = 14, dense: Boolean = false): Modifie
     return clip(shape).background(if (dense) Color(0xEA28292C) else Color(0x582D2E32))
         .background(Brush.linearGradient(listOf(Color.White.copy(alpha = .085f),
             Color.White.copy(alpha = .018f), Color.White.copy(alpha = .04f))))
-        .border(1.dp, Brush.linearGradient(listOf(Color(0x45FFFFFF), Color(0x0FFFFFFF),
-            Color(0x1FFFFFFF))), shape)
+        .border(1.dp, Brush.linearGradient(listOf(Color(0x36FFFFFF), Color(0x0CFFFFFF),
+            Color(0x20FFFFFF))), shape)
 }
 
 @Composable
 internal fun Backdrop(art: Artwork?, full: Boolean) {
     val tint = art?.tint ?: Gold
-    Box(Modifier.fillMaxSize().background(Graphite)) {
-        art?.frost?.let {
+    val base = Graphite
+    // Keep the graphite foundation opaque, with the colour confined to the top edge.
+    Box(Modifier.fillMaxSize().drawWithCache {
+        val light = Brush.verticalGradient(
+            listOf(
+                lerp(base, tint, if (full) .23f else .10f),
+                lerp(base, tint, if (full) .09f else .03f),
+                base
+            ),
+            endY = size.height * if (full) .88f else .55f
+        )
+        onDrawBehind { drawRect(light) }
+    }) {
+        if (full) art?.frost?.let {
             Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
-                alpha = if (full) .28f else .10f, filterQuality = FilterQuality.Low)
+                alpha = .16f, filterQuality = FilterQuality.Low)
         }
-        Box(Modifier.matchParentSize().drawWithCache {
-            val glow = Brush.radialGradient(
-                listOf(tint.copy(alpha = if (full) .30f else .13f), Color.Transparent),
-                center = Offset(size.width * .87f, size.height * if (full) .29f else .01f),
-                radius = size.minDimension * 1.1f
-            )
-            val graphite = Brush.verticalGradient(listOf(Color.Transparent, Graphite.copy(alpha = .6f),
-                Graphite.copy(alpha = .96f)), startY = size.height * .18f)
-            onDrawBehind {
-                drawRect(glow)
-                drawRect(graphite)
-            }
-        })
     }
 }
 
@@ -109,15 +112,32 @@ fun OffmScreen(model: PlayerModel) {
     )) {
         Surface(Modifier.fillMaxSize(), color = Graphite, contentColor = Ivory) {
             if (settings) OptionsSheet(model) { settings = false }
+            val open = expanded && track != null
+            val progress = animateFloatAsState(
+                targetValue = if (open) 1f else 0f,
+                animationSpec = if (reduced) snap() else tween(if (open) 250 else 200),
+                label = "Плеер"
+            )
+            // Keep the last sheet ready for repeated opens. Release it when the hidden track changes.
+            var cached by remember(track?.id) { mutableStateOf(false) }
+            if (open) SideEffect { cached = true }
             Backdrop(cover, false)
-            Scaffold(containerColor = Color.Transparent, snackbarHost = { SnackbarHost(snack) },
+            val collectionLayer = Modifier.graphicsLayer {
+                // Reuse a single rendering of the list during the transition.
+                val amount = progress.value
+                alpha = if (amount >= 1f) 0f else 1f
+                compositingStrategy = if (amount > 0f && amount < 1f)
+                    CompositingStrategy.Offscreen else CompositingStrategy.Auto
+            }
+            Scaffold(modifier = if (open) collectionLayer.clearAndSetSemantics {} else collectionLayer,
+                containerColor = Color.Transparent, snackbarHost = { SnackbarHost(snack) },
                 bottomBar = {
                     if (track != null && !WindowInsets.isImeVisible) MiniPlayer(model, track, cover) {
                         focus.clearFocus()
                         expanded = true
                     }
                 }) { padding ->
-                Column(Modifier.padding(padding).padding(horizontal = 18.dp)) {
+                    Column(Modifier.padding(padding).imePadding().padding(horizontal = 18.dp)) {
                     if (model.waveScreen) {
                         WaveScreen(model)
                     } else if (model.playlists.visible) {
@@ -125,34 +145,22 @@ fun OffmScreen(model: PlayerModel) {
                     } else if (queue) {
                         QueuePanel(model) { queue = false }
                     } else {
-                        Row(Modifier.fillMaxWidth().padding(vertical = if (landscape) 3.dp else 14.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text("Коллекция", fontSize = if (landscape || LocalConfiguration.current.screenWidthDp < 395) 23.sp else 31.sp, lineHeight = 38.sp,
-                                    fontWeight = FontWeight.Bold, letterSpacing = (-1).sp, maxLines = 1)
-                                if (!landscape) StorageLabel(model.library)
-                            }
-                            if (landscape) StorageLabel(model.library)
-                            WaveButton(model)
-                            IconButton(onClick = { settings = true }) {
-                                Icon(Icons.Default.Settings, "Настройки", tint = Muted)
-                            }
-                            IconButton(onClick = { picker.launch(arrayOf("audio/*")) },
-                                enabled = !model.importing, modifier = Modifier.frosted(24)) {
-                                Icon(Icons.Default.Add, "Импорт аудио", tint = Gold, modifier = Modifier.size(26.dp))
-                            }
-                        }
+                        if (!WindowInsets.isImeVisible) CollectionHeader(model, landscape,
+                            settings = { settings = true },
+                            add = { picker.launch(arrayOf("audio/*")) })
                         if (model.importing) LinearProgressIndicator(Modifier.fillMaxWidth())
                         CollectionPanel(model)
                     }
                 }
             }
-            AnimatedVisibility(visible = expanded && track != null,
-                enter = fadeIn(tween(190)) + slideInVertically(tween(290)) { if (reduced) it / 12 else it / 2 },
-                exit = fadeOut(tween(170)) + slideOutVertically(tween(220)) { if (reduced) it / 12 else it / 3 }
-            ) {
-                if (track != null) {
-                    BackHandler { expanded = false }
+            if ((open || cached) && track != null) {
+                BackHandler(enabled = open) { expanded = false }
+                Box(Modifier.graphicsLayer {
+                    val amount = progress.value
+                    translationY = (1f - amount) * size.height
+                    compositingStrategy = if (amount > 0f && amount < 1f)
+                        CompositingStrategy.Offscreen else CompositingStrategy.Auto
+                }) {
                     NowPlaying(model, track, cover, close = { expanded = false },
                         openQueue = {
                             model.waveScreen = false
@@ -162,6 +170,26 @@ fun OffmScreen(model: PlayerModel) {
                         })
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun CollectionHeader(model: PlayerModel, landscape: Boolean, settings: () -> Unit, add: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(vertical = if (landscape) 3.dp else 14.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Коллекция", fontSize = if (landscape || LocalConfiguration.current.screenWidthDp < 395) 25.sp else 31.sp,
+                lineHeight = 38.sp, fontWeight = FontWeight.Bold, letterSpacing = (-1).sp, maxLines = 1)
+            if (!landscape) StorageLabel(model.library)
+        }
+        if (landscape) StorageLabel(model.library)
+        WaveButton(model)
+        IconButton(onClick = settings) {
+            Icon(Icons.Default.Settings, "Настройки", tint = Muted)
+        }
+        IconButton(onClick = add, enabled = !model.importing, modifier = Modifier.frosted(24)) {
+            Icon(Icons.Default.Add, "Импорт аудио", tint = Gold, modifier = Modifier.size(26.dp))
         }
     }
 }
